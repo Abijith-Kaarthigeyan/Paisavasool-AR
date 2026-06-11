@@ -13,16 +13,14 @@ class CustomerRepository:
 
     async def get_by_id(self, customer_id: UUID) -> Customer | None:
         result = await self.db.execute(
-            select(Customer).where(
-                Customer.id == customer_id, Customer.is_deleted == False
-            )
+            select(Customer).where(Customer.id == customer_id, not Customer.is_deleted)
         )
         return result.scalar_one_or_none()
 
     async def get_by_code(self, customer_code: str) -> Customer | None:
         result = await self.db.execute(
             select(Customer).where(
-                Customer.customer_code == customer_code, Customer.is_deleted == False
+                Customer.customer_code == customer_code, not Customer.is_deleted
             )
         )
         return result.scalar_one_or_none()
@@ -33,7 +31,7 @@ class CustomerRepository:
         result = await self.db.execute(
             select(Customer).where(
                 func.upper(Customer.customer_name) == name_clean,
-                Customer.is_deleted == False,
+                not Customer.is_deleted,
             )
         )
         return result.scalars().first()
@@ -45,7 +43,7 @@ class CustomerRepository:
             .join(CustomerAlias)
             .where(
                 func.upper(CustomerAlias.alias_name) == alias_clean,
-                Customer.is_deleted == False,
+                not Customer.is_deleted,
             )
         )
         return result.scalars().first()

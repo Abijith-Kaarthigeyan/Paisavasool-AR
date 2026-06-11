@@ -13,14 +13,14 @@ class InvoiceRepository:
 
     async def get_by_id(self, invoice_id: UUID) -> Invoice | None:
         result = await self.db.execute(
-            select(Invoice).where(Invoice.id == invoice_id, Invoice.is_deleted == False)
+            select(Invoice).where(Invoice.id == invoice_id, not Invoice.is_deleted)
         )
         return result.scalar_one_or_none()
 
     async def get_by_number(self, invoice_number: str) -> Invoice | None:
         result = await self.db.execute(
             select(Invoice).where(
-                Invoice.invoice_number == invoice_number, Invoice.is_deleted == False
+                Invoice.invoice_number == invoice_number, not Invoice.is_deleted
             )
         )
         return result.scalar_one_or_none()
@@ -83,7 +83,7 @@ class InvoiceRepository:
         limit: int = 100,
         offset: int = 0,
     ) -> list[Invoice]:
-        query = select(Invoice).where(Invoice.is_deleted == False)
+        query = select(Invoice).where(not Invoice.is_deleted)
         if customer_id:
             query = query.where(Invoice.customer_id == customer_id)
         if status:
@@ -95,7 +95,7 @@ class InvoiceRepository:
     async def get_invoice_items(self, invoice_id: UUID) -> list[InvoiceItem]:
         result = await self.db.execute(
             select(InvoiceItem).where(
-                InvoiceItem.invoice_id == invoice_id, InvoiceItem.is_deleted == False
+                InvoiceItem.invoice_id == invoice_id, not InvoiceItem.is_deleted
             )
         )
         return list(result.scalars().all())

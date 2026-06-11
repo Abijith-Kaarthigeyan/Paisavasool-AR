@@ -79,9 +79,7 @@ class BatchRepository:
 
     async def get_batch_invoices(self, batch_id: UUID) -> list[Invoice]:
         result = await self.db.execute(
-            select(Invoice).where(
-                Invoice.batch_id == batch_id, Invoice.is_deleted == False
-            )
+            select(Invoice).where(Invoice.batch_id == batch_id, not Invoice.is_deleted)
         )
         return list(result.scalars().all())
 

@@ -53,9 +53,9 @@ class ValidationService:
                 try:
                     # ISO format parsing
                     return date.fromisoformat(d)
-                except ValueError:
+                except ValueError as err:
                     # Try common parsing formats or raise
-                    raise ValidationException(f"Invalid date format: {d}")
+                    raise ValidationException(f"Invalid date format: {d}") from err
             raise ValidationException(f"Invalid date type: {type(d)}")
 
         inv_date = parse_date(invoice_date_val)

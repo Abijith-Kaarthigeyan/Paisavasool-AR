@@ -23,7 +23,7 @@ class PDFExtractionService:
         try:
             with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
                 text_pages = []
-                for idx, page in enumerate(pdf.pages):
+                for _idx, page in enumerate(pdf.pages):
                     page_text = page.extract_text()
                     if page_text:
                         text_pages.append(page_text)
@@ -36,4 +36,4 @@ class PDFExtractionService:
             logger.error("Failed to parse PDF: %s", str(e))
             raise ExtractionFailedException(
                 f"Failed to extract text from PDF: {str(e)}"
-            )
+            ) from e
