@@ -13,14 +13,16 @@ class CustomerRepository:
 
     async def get_by_id(self, customer_id: UUID) -> Customer | None:
         result = await self.db.execute(
-            select(Customer).where(Customer.id == customer_id, not Customer.is_deleted)
+            select(Customer).where(
+                Customer.id == customer_id, Customer.is_deleted.is_(False)
+            )
         )
         return result.scalar_one_or_none()
 
     async def get_by_code(self, customer_code: str) -> Customer | None:
         result = await self.db.execute(
             select(Customer).where(
-                Customer.customer_code == customer_code, not Customer.is_deleted
+                Customer.customer_code == customer_code, Customer.is_deleted.is_(False)
             )
         )
         return result.scalar_one_or_none()
@@ -31,7 +33,7 @@ class CustomerRepository:
         result = await self.db.execute(
             select(Customer).where(
                 func.upper(Customer.customer_name) == name_clean,
-                not Customer.is_deleted,
+                Customer.is_deleted.is_(False),
             )
         )
         return result.scalars().first()
@@ -43,7 +45,7 @@ class CustomerRepository:
             .join(CustomerAlias)
             .where(
                 func.upper(CustomerAlias.alias_name) == alias_clean,
-                not Customer.is_deleted,
+                Customer.is_deleted.is_(False),
             )
         )
         return result.scalars().first()
@@ -97,3 +99,28 @@ class CustomerRepository:
             return f"CUST-{next_num:06d}"
         except (IndexError, ValueError):
             return "CUST-000001"
+
+    async def get_customers_with_open_invoices(self) -> list[Customer]:
+        """Retrieves customers who have open outstanding invoices.
+
+        Returns:
+            A list of Customer entities.
+        """
+        from sqlalchemy.orm import selectinload
+
+        from src.data.models.postgres.invoice import Invoice
+
+        query = (
+            select(Customer)
+            .options(selectinload(Customer.aliases))
+            .join(Invoice, Invoice.customer_id == Customer.id)
+            .where(
+                Invoice.status.in_(["PENDING", "PARTIALLY_PAID"]),
+                Invoice.outstanding_amount > 0,
+                Invoice.is_deleted.is_(False),
+                Customer.is_deleted.is_(False),
+            )
+            .distinct()
+        )
+        result = await self.db.execute(query)
+        return list(result.scalars().all())

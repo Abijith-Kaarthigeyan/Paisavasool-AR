@@ -1,0 +1,120 @@
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.data.models.postgres.payment_review_queue import PaymentReviewQueue
+
+
+class PaymentReviewQueueRepository:
+    """Repository class for managing database operations on the PaymentReviewQueue entity."""
+
+    def __init__(self, db: AsyncSession):
+        """Initializes the repository with a database session.
+
+        Args:
+            db: The SQLAlchemy AsyncSession.
+        """
+        self.db = db
+
+    async def get_by_id(self, review_id: UUID) -> PaymentReviewQueue | None:
+        """Retrieves a review item by its ID.
+
+        Args:
+            review_id: Unique identifier.
+
+        Returns:
+            The PaymentReviewQueue item or None if not found/deleted.
+        """
+        result = await self.db.execute(
+            select(PaymentReviewQueue).where(
+                PaymentReviewQueue.id == review_id,
+                PaymentReviewQueue.is_deleted.is_(False),
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def create_review_item(
+        self,
+        *,
+        payment_id: UUID,
+        review_reason: str,
+        confidence: float,
+        assigned_to: UUID | None = None,
+    ) -> PaymentReviewQueue:
+        """Pushes a new payment matching workflow record to the human review queue.
+
+        Args:
+            payment_id: The UUID of the payment.
+            review_reason: Description of matching ambiguity.
+            confidence: Evaluated confidence score.
+            assigned_to: User ID assigned.
+
+        Returns:
+            The created PaymentReviewQueue entity.
+        """
+        item = PaymentReviewQueue(
+            payment_id=payment_id,
+            review_reason=review_reason,
+            confidence=confidence,
+            status="PENDING",
+            assigned_to=assigned_to,
+        )
+        self.db.add(item)
+        await self.db.flush()
+        return item
+
+    async def list_pending(self) -> list[PaymentReviewQueue]:
+        """Lists all active pending payment reviews.
+
+        Returns:
+            A list of PaymentReviewQueue records in status PENDING.
+        """
+        result = await self.db.execute(
+            select(PaymentReviewQueue)
+            .where(
+                PaymentReviewQueue.status == "PENDING",
+                PaymentReviewQueue.is_deleted.is_(False),
+            )
+            .order_by(PaymentReviewQueue.created_at.desc())
+        )
+        return list(result.scalars().all())
+
+    async def list_all(
+        self, limit: int = 100, offset: int = 0
+    ) -> list[PaymentReviewQueue]:
+        """Lists all payment reviews, sorted by creation date descending.
+
+        Args:
+            limit: Pagination limit.
+            offset: Pagination offset.
+
+        Returns:
+            A list of PaymentReviewQueue records.
+        """
+        result = await self.db.execute(
+            select(PaymentReviewQueue)
+            .where(PaymentReviewQueue.is_deleted.is_(False))
+            .order_by(PaymentReviewQueue.created_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        return list(result.scalars().all())
+
+    async def update_status(
+        self, review_id: UUID, status: str
+    ) -> PaymentReviewQueue | None:
+        """Updates the status of a review item.
+
+        Args:
+            review_id: UUID of the review.
+            status: Target status (APPROVED, REJECTED).
+
+        Returns:
+            The updated PaymentReviewQueue item or None.
+        """
+        item = await self.get_by_id(review_id)
+        if item:
+            item.status = status
+            await self.db.flush()
+        return item

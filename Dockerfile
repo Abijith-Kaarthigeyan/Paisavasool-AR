@@ -1,7 +1,7 @@
 FROM python:3.11-slim
 
-# Copy uv binary from the official image
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+# Copy uv binary from the official image (pin to a stable version to avoid latest checks)
+COPY --from=ghcr.io/astral-sh/uv:0.5.21 /uv /uvx /bin/
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
@@ -17,5 +17,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # Copy the rest of the application
 COPY . .
 
+# Sync the project package itself
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev
+
 EXPOSE 8001
-CMD ["/bin/sh", "-c", "uv run alembic upgrade head && uv run uvicorn main:app --host 0.0.0.0 --port 8001"]
+CMD ["/bin/sh", "-c", "/app/.venv/bin/alembic upgrade head && /app/.venv/bin/uvicorn main:app --host 0.0.0.0 --port 8001"]
+

@@ -1,13 +1,30 @@
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.services.audit_service import AuditService
 from src.core.services.batch_service import BatchService
 from src.core.services.invoice_creation_service import InvoiceCreationService
 from src.core.services.invoice_domain_service import InvoiceDomainService
-from src.core.services.review_service import ReviewService
+from src.core.services.payment_matching_trigger_service import (
+    PaymentMatchingTriggerService,
+)
+from src.core.services.payment_upload_service import PaymentUploadService
+from src.core.services.review_service import PaymentReviewService, ReviewService
+from src.core.services.settlement_service import SettlementService
 from src.data.clients.postgres_client import get_async_db
+from src.data.repositories.audit_repository import AuditRepository
 from src.data.repositories.batch_repository import BatchRepository
+from src.data.repositories.customer_credit_repository import CustomerCreditRepository
 from src.data.repositories.invoice_repository import InvoiceRepository
+from src.data.repositories.matching_decision_repository import (
+    MatchingDecisionRepository,
+)
+from src.data.repositories.payment_match_repository import PaymentMatchRepository
+from src.data.repositories.payment_repository import PaymentRepository
+from src.data.repositories.payment_review_queue_repository import (
+    PaymentReviewQueueRepository,
+)
+from src.data.repositories.payment_upload_repository import PaymentUploadRepository
 from src.data.repositories.review_repository import ReviewRepository
 
 
@@ -29,3 +46,61 @@ def get_invoice_domain_service(
 
 def get_review_service(db: AsyncSession = Depends(get_async_db)) -> ReviewService:
     return ReviewService(review_repository=ReviewRepository(db=db))
+
+
+def get_payment_matching_trigger_service() -> PaymentMatchingTriggerService:
+    return PaymentMatchingTriggerService()
+
+
+def get_payment_upload_service(
+    db: AsyncSession = Depends(get_async_db),
+    trigger_service: PaymentMatchingTriggerService = Depends(
+        get_payment_matching_trigger_service
+    ),
+) -> PaymentUploadService:
+    return PaymentUploadService(
+        payment_upload_repository=PaymentUploadRepository(db=db),
+        matching_trigger_service=trigger_service,
+        audit_service=AuditService(audit_repository=AuditRepository(db=db)),
+    )
+
+
+def get_payment_review_service(
+    db: AsyncSession = Depends(get_async_db),
+) -> PaymentReviewService:
+    payment_repo = PaymentRepository(db)
+    payment_upload_repo = PaymentUploadRepository(db)
+    payment_match_repo = PaymentMatchRepository(db)
+    customer_credit_repo = CustomerCreditRepository(db)
+    matching_decision_repo = MatchingDecisionRepository(db)
+    invoice_repo = InvoiceRepository(db)
+    payment_review_repo = PaymentReviewQueueRepository(db)
+    audit_repo = AuditRepository(db)
+
+    invoice_domain_service = InvoiceDomainService(invoice_repo)
+    audit_service = AuditService(audit_repo)
+
+    settlement_service = SettlementService(
+        db=db,
+        payment_repository=payment_repo,
+        invoice_repository=invoice_repo,
+        payment_match_repository=payment_match_repo,
+        customer_credit_repository=customer_credit_repo,
+        matching_decision_repository=matching_decision_repo,
+        invoice_domain_service=invoice_domain_service,
+        audit_service=audit_service,
+    )
+
+    return PaymentReviewService(
+        payment_review_repository=payment_review_repo,
+        payment_repository=payment_repo,
+        payment_upload_repository=payment_upload_repo,
+        settlement_service=settlement_service,
+        audit_service=audit_service,
+    )
+
+
+def get_payment_repository(
+    db: AsyncSession = Depends(get_async_db),
+) -> PaymentRepository:
+    return PaymentRepository(db)

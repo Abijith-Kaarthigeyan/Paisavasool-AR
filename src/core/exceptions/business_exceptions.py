@@ -34,3 +34,8 @@ class ForbiddenException(AppException):
 class ExtractionFailedException(AppException):
     def __init__(self, message: str = "PDF extraction failed"):
         super().__init__(message, status_code=422)
+
+
+class PaymentUploadNotFoundException(AppException):
+    def __init__(self, message: str = "Payment upload not found"):
+        super().__init__(message, status_code=404)

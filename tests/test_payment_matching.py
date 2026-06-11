@@ -1,0 +1,493 @@
+from datetime import date, timedelta
+from unittest.mock import MagicMock, patch
+from uuid import uuid4
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from main import app
+from src.config.settings import settings
+from src.core.exceptions.business_exceptions import ValidationException
+from src.core.services.audit_service import AuditService
+from src.core.services.confidence_service import ConfidenceService
+from src.core.services.fuzzy_matching_service import FuzzyMatchingService
+from src.core.services.invoice_domain_service import InvoiceDomainService
+from src.core.services.settlement_service import SettlementService
+from src.core.services.validation_service import ValidationService
+from src.data.clients.postgres_client import get_async_db
+from src.data.models.postgres.customer import Customer
+from src.data.models.postgres.customer_alias import CustomerAlias
+from src.data.models.postgres.invoice import Invoice
+from src.data.models.postgres.invoice_upload_batch import InvoiceUploadBatch
+from src.data.repositories.audit_repository import AuditRepository
+from src.data.repositories.customer_credit_repository import CustomerCreditRepository
+from src.data.repositories.invoice_repository import InvoiceRepository
+from src.data.repositories.matching_decision_repository import (
+    MatchingDecisionRepository,
+)
+from src.data.repositories.payment_match_repository import PaymentMatchRepository
+from src.data.repositories.payment_repository import PaymentRepository
+from src.data.repositories.payment_review_queue_repository import (
+    PaymentReviewQueueRepository,
+)
+from src.data.repositories.payment_upload_repository import PaymentUploadRepository
+
+TEST_DB_URL = "postgresql+asyncpg://paisavasool:paisavasool@127.0.0.1:5432/paisavasool"
+test_engine = create_async_engine(TEST_DB_URL, echo=False, poolclass=NullPool)
+TestSessionLocal = async_sessionmaker(
+    bind=test_engine,
+    class_=AsyncSession,
+    expire_on_commit=False,
+)
+
+
+@pytest.fixture
+async def db_session():
+    """Provides an isolated database session for repository/service testing."""
+    async with TestSessionLocal() as session, session.begin():
+        yield session
+        await session.rollback()
+
+
+@pytest.fixture(autouse=True)
+def override_db_dependency(db_session):
+    """Overrides DB dependency."""
+
+    async def _override_db():
+        yield db_session
+
+    app.dependency_overrides[get_async_db] = _override_db
+    yield
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def mock_jwt_auth():
+    """Mocks authorization middleware check."""
+    import httpx
+
+    original_get = httpx.AsyncClient.get
+
+    mock_me_response = MagicMock()
+    mock_me_response.status_code = 200
+    mock_me_response.json.return_value = {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "email": "finance@paisavasool.com",
+        "role": {"role_name": "FINANCE_MANAGER"},
+        "is_active": True,
+    }
+
+    async def mock_get_impl(self, url, *args, **kwargs):
+        if str(url).startswith(settings.AUTH_SERVICE_URL):
+            return mock_me_response
+        return await original_get(self, url, *args, **kwargs)
+
+    with patch("httpx.AsyncClient.get", new=mock_get_impl):
+        yield
+
+
+@pytest.fixture
+async def seed_data(db_session: AsyncSession):
+    """Seeds a customer, customer alias, batch, and outstanding invoices."""
+    # 1. Customer
+    cust = Customer(
+        customer_code="CUST-999999",
+        customer_name="ACME INDUSTRIAL CORP",
+    )
+    db_session.add(cust)
+    await db_session.flush()
+
+    # 2. Customer Alias
+    alias = CustomerAlias(
+        customer_id=cust.id,
+        alias_name="ACME",
+    )
+    db_session.add(alias)
+
+    # 3. Batch
+    batch = InvoiceUploadBatch(
+        file_name="invoice_batch.zip",
+        total_files=1,
+        processed_files=1,
+        success_count=1,
+        failed_count=0,
+        status="COMPLETED",
+        uploaded_by=uuid4(),
+    )
+    db_session.add(batch)
+    await db_session.flush()
+
+    # 4. Invoices (Various dates for priority routing checks)
+    today = date.today()
+
+    # Overdue invoice (INV-001)
+    inv_overdue = Invoice(
+        invoice_number="INV-001",
+        customer_id=cust.id,
+        invoice_date=today - timedelta(days=40),
+        due_date=today - timedelta(days=10),
+        currency="INR",
+        subtotal_amount=10000.00,
+        tax_amount=0.0,
+        total_amount=10000.00,
+        outstanding_amount=10000.00,
+        status="PENDING",
+        batch_id=batch.id,
+    )
+
+    # Future Invoice 1 (INV-002, due in 20 days)
+    inv_future1 = Invoice(
+        invoice_number="INV-002",
+        customer_id=cust.id,
+        invoice_date=today - timedelta(days=10),
+        due_date=today + timedelta(days=20),
+        currency="INR",
+        subtotal_amount=20000.00,
+        tax_amount=0.0,
+        total_amount=20000.00,
+        outstanding_amount=20000.00,
+        status="PENDING",
+        batch_id=batch.id,
+    )
+
+    # Future Invoice 2 (INV-003, due in 10 days)
+    inv_future2 = Invoice(
+        invoice_number="INV-003",
+        customer_id=cust.id,
+        invoice_date=today - timedelta(days=15),
+        due_date=today + timedelta(days=10),
+        currency="INR",
+        subtotal_amount=15000.00,
+        tax_amount=0.0,
+        total_amount=15000.00,
+        outstanding_amount=15000.00,
+        status="PENDING",
+        batch_id=batch.id,
+    )
+
+    db_session.add_all([inv_overdue, inv_future1, inv_future2])
+    await db_session.flush()
+
+    return {
+        "customer": cust,
+        "alias": alias,
+        "batch": batch,
+        "invoices": {
+            "overdue": inv_overdue,
+            "future1": inv_future1,
+            "future2": inv_future2,
+        },
+    }
+
+
+# =====================================================================
+# UNIT TESTS
+# =====================================================================
+
+
+def test_validate_payment_valid():
+    """Verify validate_payment accepts a correct payload."""
+    payment_data = {
+        "payment_amount": 1000.00,
+        "customer_name": "ACME CORP",
+        "invoice_ids": ["INV-001"],
+    }
+    # Should not raise exception
+    ValidationService.validate_payment(payment_data)
+
+
+def test_validate_payment_invalid_amount():
+    """Verify validation fails if payment amount is zero or negative."""
+    payment_data = {
+        "payment_amount": -100.00,
+        "customer_name": "ACME",
+    }
+    with pytest.raises(ValidationException) as exc_info:
+        ValidationService.validate_payment(payment_data)
+    assert "greater than 0" in str(exc_info.value)
+
+
+def test_validate_payment_missing_identity():
+    """Verify validation fails if both customer name and invoice IDs are missing."""
+    payment_data = {
+        "payment_amount": 1000.00,
+        "customer_name": "",
+        "invoice_ids": [],
+    }
+    with pytest.raises(ValidationException) as exc_info:
+        ValidationService.validate_payment(payment_data)
+    assert "Either customer name or invoice IDs" in str(exc_info.value)
+
+
+def test_validate_payment_mismatched_allocations():
+    """Verify validation fails if sum of explicit allocations != payment amount."""
+    payment_data = {
+        "payment_amount": 1000.00,
+        "customer_name": "ACME",
+        "invoice_ids": ["INV-001", "INV-002"],
+        "allocations": [
+            {"invoice_id": "INV-001", "amount": 400.00},
+            {"invoice_id": "INV-002", "amount": 500.00},  # Total = 900, payment = 1000
+        ],
+    }
+    with pytest.raises(ValidationException) as exc_info:
+        ValidationService.validate_payment(payment_data)
+    assert "does not equal payment amount" in str(exc_info.value)
+
+
+def test_fuzzy_matching_customer():
+    """Verify FuzzyMatchingService matches customer names and aliases correctly."""
+    candidates = [
+        {
+            "customer_id": "cust-1",
+            "customer_name": "ACME PRODUCTS CORP",
+            "aliases": ["ACME"],
+        },
+        {"customer_id": "cust-2", "customer_name": "BREAD CO LLC", "aliases": []},
+    ]
+
+    # Exact name match
+    res1 = FuzzyMatchingService.fuzzy_match_customer(
+        extracted_customer_name="ACME PRODUCTS CORP",
+        candidates=candidates,
+    )
+    assert res1["candidate_customer_id"] == "cust-1"
+    assert res1["customer_score"] == 100.0
+
+    # Alias match
+    res2 = FuzzyMatchingService.fuzzy_match_customer(
+        extracted_customer_name="ACME",
+        candidates=candidates,
+    )
+    assert res2["candidate_customer_id"] == "cust-1"
+    assert res2["customer_score"] == 100.0
+
+
+def test_confidence_service():
+    """Verify ConfidenceService calculates combined confidence and assigns statuses."""
+    # Invoice ids present
+    res = ConfidenceService.evaluate_confidence(
+        invoice_ids_exist=True,
+        invoice_score=100.0,
+        customer_score=90.0,
+    )
+    # 100 * 0.7 + 90 * 0.3 = 97%
+    assert res["confidence"] == 97.0
+    assert res["decision_status"] == "AUTO_APPROVED"
+
+    # Invoice ids absent
+    res_no_inv = ConfidenceService.evaluate_confidence(
+        invoice_ids_exist=False,
+        customer_score=85.0,
+    )
+    assert res_no_inv["confidence"] == 85.0
+    assert res_no_inv["decision_status"] == "REVIEW_REQUIRED"
+
+
+# =====================================================================
+# INTEGRATION TESTS
+# =====================================================================
+
+
+async def test_greedy_priority_settlement(db_session: AsyncSession, seed_data):
+    """Verifies that SettlementService applies priority allocation correctly."""
+    customer = seed_data["customer"]
+    payment_repo = PaymentRepository(db_session)
+    invoice_repo = InvoiceRepository(db_session)
+    payment_match_repo = PaymentMatchRepository(db_session)
+    customer_credit_repo = CustomerCreditRepository(db_session)
+    matching_decision_repo = MatchingDecisionRepository(db_session)
+    invoice_domain_service = InvoiceDomainService(invoice_repo)
+    audit_repo = AuditRepository(db_session)
+    audit_service = AuditService(audit_repo)
+
+    settlement = SettlementService(
+        db=db_session,
+        payment_repository=payment_repo,
+        invoice_repository=invoice_repo,
+        payment_match_repository=payment_match_repo,
+        customer_credit_repository=customer_credit_repo,
+        matching_decision_repository=matching_decision_repo,
+        invoice_domain_service=invoice_domain_service,
+        audit_service=audit_service,
+    )
+
+    # 1. Create a Payment upload and payment
+    upload_repo = PaymentUploadRepository(db_session)
+    upload = await upload_repo.create_payment_upload(
+        file_name="payment_receipt.pdf",
+        raw_text="Payment check",
+        uploaded_by=uuid4(),
+    )
+    payment = await payment_repo.create_payment(
+        payment_upload_id=upload.id,
+        customer_name_original="ACME",
+        payment_amount=35000.00,  # Should pay INV-001 (10k), INV-003 (15k), and PARTIALLY pay INV-002 (10k)
+        payment_date=date.today(),
+        customer_id=customer.id,
+    )
+
+    # 2. Trigger Settle Payment
+    summary = await settlement.settle_payment(
+        payment_id=payment.id,
+        resolved_customer_id=customer.id,
+    )
+
+    assert summary["status"] == "SETTLED"
+    assert summary["allocated_amount"] == 35000.00
+    assert summary["credit_amount"] == 0.0
+
+    # 3. Assert invoice balances
+    inv_overdue = await invoice_repo.get_by_id(seed_data["invoices"]["overdue"].id)
+    inv_future1 = await invoice_repo.get_by_id(seed_data["invoices"]["future1"].id)
+    inv_future2 = await invoice_repo.get_by_id(seed_data["invoices"]["future2"].id)
+
+    # Overdue INV-001 (10000) -> PAID
+    assert inv_overdue.status == "PAID"
+    assert float(inv_overdue.outstanding_amount) == 0.0
+
+    # Earliest future INV-003 (15000) -> PAID
+    assert inv_future2.status == "PAID"
+    assert float(inv_future2.outstanding_amount) == 0.0
+
+    # INV-002 (20000) -> PARTIALLY_PAID (applied 10k, outstanding remains 10k)
+    assert inv_future1.status == "PARTIALLY_PAID"
+    assert float(inv_future1.outstanding_amount) == 10000.00
+
+
+async def test_overpayment_generates_customer_credit(
+    db_session: AsyncSession, seed_data
+):
+    """Verifies that excess payment amount triggers customer credit generation."""
+    customer = seed_data["customer"]
+    payment_repo = PaymentRepository(db_session)
+    invoice_repo = InvoiceRepository(db_session)
+    payment_match_repo = PaymentMatchRepository(db_session)
+    customer_credit_repo = CustomerCreditRepository(db_session)
+    matching_decision_repo = MatchingDecisionRepository(db_session)
+    invoice_domain_service = InvoiceDomainService(invoice_repo)
+    audit_repo = AuditRepository(db_session)
+    audit_service = AuditService(audit_repo)
+
+    settlement = SettlementService(
+        db=db_session,
+        payment_repository=payment_repo,
+        invoice_repository=invoice_repo,
+        payment_match_repository=payment_match_repo,
+        customer_credit_repository=customer_credit_repo,
+        matching_decision_repository=matching_decision_repo,
+        invoice_domain_service=invoice_domain_service,
+        audit_service=audit_service,
+    )
+
+    upload_repo = PaymentUploadRepository(db_session)
+    upload = await upload_repo.create_payment_upload(
+        file_name="payment_receipt.pdf",
+        raw_text="Payment check",
+        uploaded_by=uuid4(),
+    )
+    # Total outstanding invoices = 10k + 20k + 15k = 45k
+    # Payment = 50k. Remaining 5k should become credit.
+    payment = await payment_repo.create_payment(
+        payment_upload_id=upload.id,
+        customer_name_original="ACME",
+        payment_amount=50000.00,
+        payment_date=date.today(),
+        customer_id=customer.id,
+    )
+
+    summary = await settlement.settle_payment(
+        payment_id=payment.id,
+        resolved_customer_id=customer.id,
+    )
+
+    assert summary["allocated_amount"] == 45000.00
+    assert summary["credit_amount"] == 5000.00
+    assert summary["customer_credit_id"] is not None
+
+    # Verify credit is in database
+    credits = await customer_credit_repo.get_credits_by_customer_id(customer.id)
+    assert len(credits) == 1
+    assert float(credits[0].credit_amount) == 5000.00
+    assert credits[0].status == "AVAILABLE"
+
+
+# =====================================================================
+# API LAYER INTEGRATION TESTS
+# =====================================================================
+
+
+async def test_api_payment_review_workflow(
+    mock_jwt_auth, db_session: AsyncSession, seed_data
+):
+    """Integration test: lists pending reviews, approves match, rejects match."""
+    customer = seed_data["customer"]
+    payment_repo = PaymentRepository(db_session)
+    upload_repo = PaymentUploadRepository(db_session)
+
+    upload = await upload_repo.create_payment_upload(
+        file_name="api_test.pdf",
+        raw_text="Receipt",
+        uploaded_by=uuid4(),
+    )
+    payment = await payment_repo.create_payment(
+        payment_upload_id=upload.id,
+        customer_name_original="ACME EXTRA INC",
+        payment_amount=10000.00,
+        payment_date=date.today(),
+        status="REVIEW_REQUIRED",
+    )
+
+    # Insert a review queue record
+    review_repo = PaymentReviewQueueRepository(db_session)
+    review_item = await review_repo.create_review_item(
+        payment_id=payment.id,
+        review_reason="Fuzzy match needed",
+        confidence=88.5,
+    )
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        headers = {"Authorization": "Bearer dummy_token"}
+
+        # 1. GET /api/v1/payment-reviews
+        get_resp = await client.get("/api/v1/payment-reviews", headers=headers)
+        assert get_resp.status_code == 200
+        items = get_resp.json()
+        assert len(items) >= 1
+        assert any(item["id"] == str(review_item.id) for item in items)
+
+        # 2. GET /api/v1/payments/{id}
+        pay_resp = await client.get(
+            f"/api/v1/payments/{str(payment.id)}", headers=headers
+        )
+        assert pay_resp.status_code == 200
+        pay_data = pay_resp.json()
+        assert pay_data["customer_name_original"] == "ACME EXTRA INC"
+        assert pay_data["payment_amount"] == 10000.00
+
+        # 3. POST /api/v1/payment-reviews/{id}/approve
+        # We manually approve the payment and resolve it to customer
+        approve_payload = {
+            "resolved_customer_id": str(customer.id),
+        }
+        app_resp = await client.post(
+            f"/api/v1/payment-reviews/{str(review_item.id)}/approve",
+            json=approve_payload,
+            headers=headers,
+        )
+        assert app_resp.status_code == 200
+        app_data = app_resp.json()
+        assert app_data["status"] == "SETTLED"
+        assert app_data["allocated_amount"] == 10000.00
+
+        # Verify review queue item is updated
+        updated_review = await review_repo.get_by_id(review_item.id)
+        assert updated_review.status == "APPROVED"
+
+        # Verify payment status in database is now SETTLED
+        updated_payment = await payment_repo.get_by_id(payment.id)
+        assert updated_payment.status == "SETTLED"

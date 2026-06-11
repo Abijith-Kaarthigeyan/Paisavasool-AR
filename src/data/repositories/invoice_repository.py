@@ -13,14 +13,16 @@ class InvoiceRepository:
 
     async def get_by_id(self, invoice_id: UUID) -> Invoice | None:
         result = await self.db.execute(
-            select(Invoice).where(Invoice.id == invoice_id, not Invoice.is_deleted)
+            select(Invoice).where(
+                Invoice.id == invoice_id, Invoice.is_deleted.is_(False)
+            )
         )
         return result.scalar_one_or_none()
 
     async def get_by_number(self, invoice_number: str) -> Invoice | None:
         result = await self.db.execute(
             select(Invoice).where(
-                Invoice.invoice_number == invoice_number, not Invoice.is_deleted
+                Invoice.invoice_number == invoice_number, Invoice.is_deleted.is_(False)
             )
         )
         return result.scalar_one_or_none()
@@ -83,7 +85,7 @@ class InvoiceRepository:
         limit: int = 100,
         offset: int = 0,
     ) -> list[Invoice]:
-        query = select(Invoice).where(not Invoice.is_deleted)
+        query = select(Invoice).where(Invoice.is_deleted.is_(False))
         if customer_id:
             query = query.where(Invoice.customer_id == customer_id)
         if status:
@@ -95,7 +97,7 @@ class InvoiceRepository:
     async def get_invoice_items(self, invoice_id: UUID) -> list[InvoiceItem]:
         result = await self.db.execute(
             select(InvoiceItem).where(
-                InvoiceItem.invoice_id == invoice_id, not InvoiceItem.is_deleted
+                InvoiceItem.invoice_id == invoice_id, InvoiceItem.is_deleted.is_(False)
             )
         )
         return list(result.scalars().all())
@@ -103,3 +105,26 @@ class InvoiceRepository:
     async def update_invoice(self, invoice: Invoice) -> Invoice:
         await self.db.flush()
         return invoice
+
+    async def get_open_invoices_by_customer(self, customer_id: UUID) -> list[Invoice]:
+        """Retrieves outstanding (pending/partially paid) invoices for a customer.
+
+        Args:
+            customer_id: The UUID of the customer.
+
+        Returns:
+            A list of open Invoice entities.
+        """
+        from sqlalchemy.orm import selectinload
+
+        result = await self.db.execute(
+            select(Invoice)
+            .options(selectinload(Invoice.customer))
+            .where(
+                Invoice.customer_id == customer_id,
+                Invoice.status.in_(["PENDING", "PARTIALLY_PAID"]),
+                Invoice.outstanding_amount > 0,
+                Invoice.is_deleted.is_(False),
+            )
+        )
+        return list(result.scalars().all())

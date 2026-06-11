@@ -8,6 +8,8 @@ from src.api.middleware.cors import setup_cors
 from src.api.middleware.logging import logging_middleware
 from src.api.middleware.request_id import request_id_middleware
 from src.api.rest.routes.invoices import router as invoice_router
+from src.api.rest.routes.payment_review import router as payment_review_router
+from src.api.rest.routes.payment_upload import router as payment_upload_router
 from src.api.rest.routes.review import router as review_router
 from src.api.rest.routes.upload import router as upload_router
 from src.config.settings import settings
@@ -44,6 +46,8 @@ app.add_exception_handler(Exception, global_exception_handler)
 app.include_router(upload_router, prefix="/api/v1")
 app.include_router(invoice_router, prefix="/api/v1")
 app.include_router(review_router, prefix="/api/v1")
+app.include_router(payment_upload_router, prefix="/api/v1")
+app.include_router(payment_review_router, prefix="/api/v1")
 
 
 @app.get("/")

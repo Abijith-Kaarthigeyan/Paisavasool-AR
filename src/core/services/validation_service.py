@@ -106,3 +106,63 @@ class ValidationService:
                 raise ValidationException(
                     f"Subtotal ({subtotal_amount}) + tax ({tax_amount}) does not equal total amount ({total_amount})."
                 )
+
+    @staticmethod
+    def validate_payment(payment_data: dict[str, Any]) -> None:
+        """Validates payment extraction data based on business rules.
+
+        Args:
+            payment_data: The dictionary of payment details to validate.
+
+        Raises:
+            ValidationException: If any validation rule is violated.
+        """
+        # 1. Payment Amount
+        payment_amount = payment_data.get("payment_amount")
+        if payment_amount is None:
+            raise ValidationException("Payment amount is required.")
+        try:
+            amt = float(payment_amount)
+        except (ValueError, TypeError) as e:
+            raise ValidationException("Payment amount must be a valid number.") from e
+        if amt <= 0:
+            raise ValidationException("Payment amount must be greater than 0.")
+
+        # 2. Customer or Invoice IDs present
+        customer_name = payment_data.get("customer_name")
+        invoice_ids = payment_data.get("invoice_ids", [])
+        if not (customer_name and str(customer_name).strip()) and not invoice_ids:
+            raise ValidationException(
+                "Either customer name or invoice IDs must be present."
+            )
+
+        # 3. Invoice ID format & list check
+        for inv_id in invoice_ids:
+            if not isinstance(inv_id, str) or not inv_id.strip():
+                raise ValidationException("Invoice ID must be a non-empty string.")
+
+        # 4. Allocation totals valid
+        allocations = payment_data.get("allocations", [])
+        if allocations:
+            total_allocated = 0.0
+            for alloc in allocations:
+                inv_id = alloc.get("invoice_id")
+                alloc_amount = alloc.get("amount")
+                if not inv_id:
+                    raise ValidationException(
+                        "Allocation must contain a valid invoice_id."
+                    )
+                if alloc_amount is None:
+                    raise ValidationException("Allocation must contain a valid amount.")
+                try:
+                    total_allocated += float(alloc_amount)
+                except (ValueError, TypeError) as e:
+                    raise ValidationException(
+                        "Allocation amount must be a valid number."
+                    ) from e
+
+            # Allow epsilon float precision difference
+            if abs(total_allocated - amt) >= 0.01:
+                raise ValidationException(
+                    f"Sum of explicit allocations ({total_allocated}) does not equal payment amount ({amt})."
+                )
