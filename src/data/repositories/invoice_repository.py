@@ -1,0 +1,105 @@
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.data.models.postgres.invoice import Invoice
+from src.data.models.postgres.invoice_item import InvoiceItem
+
+
+class InvoiceRepository:
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def get_by_id(self, invoice_id: UUID) -> Invoice | None:
+        result = await self.db.execute(
+            select(Invoice).where(Invoice.id == invoice_id, Invoice.is_deleted == False)
+        )
+        return result.scalar_one_or_none()
+
+    async def get_by_number(self, invoice_number: str) -> Invoice | None:
+        result = await self.db.execute(
+            select(Invoice).where(
+                Invoice.invoice_number == invoice_number, Invoice.is_deleted == False
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def create_invoice(
+        self,
+        *,
+        invoice_number: str,
+        customer_id: UUID,
+        invoice_date: str,
+        due_date: str,
+        currency: str,
+        subtotal_amount: float,
+        tax_amount: float,
+        total_amount: float,
+        batch_id: UUID,
+    ) -> Invoice:
+        invoice = Invoice(
+            invoice_number=invoice_number,
+            customer_id=customer_id,
+            invoice_date=invoice_date,
+            due_date=due_date,
+            currency=currency,
+            subtotal_amount=subtotal_amount,
+            tax_amount=tax_amount,
+            total_amount=total_amount,
+            outstanding_amount=total_amount,
+            status="PENDING",
+            batch_id=batch_id,
+        )
+        self.db.add(invoice)
+        await self.db.flush()
+        return invoice
+
+    async def create_invoice_item(
+        self,
+        *,
+        invoice_id: UUID,
+        description: str,
+        quantity: float,
+        unit_price: float,
+        amount: float,
+    ) -> InvoiceItem:
+        item = InvoiceItem(
+            invoice_id=invoice_id,
+            description=description,
+            quantity=quantity,
+            unit_price=unit_price,
+            amount=amount,
+        )
+        self.db.add(item)
+        await self.db.flush()
+        return item
+
+    async def list_invoices(
+        self,
+        *,
+        customer_id: UUID | None = None,
+        status: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[Invoice]:
+        query = select(Invoice).where(Invoice.is_deleted == False)
+        if customer_id:
+            query = query.where(Invoice.customer_id == customer_id)
+        if status:
+            query = query.where(Invoice.status == status)
+        query = query.order_by(Invoice.created_at.desc()).limit(limit).offset(offset)
+        result = await self.db.execute(query)
+        return list(result.scalars().all())
+
+    async def get_invoice_items(self, invoice_id: UUID) -> list[InvoiceItem]:
+        result = await self.db.execute(
+            select(InvoiceItem).where(
+                InvoiceItem.invoice_id == invoice_id, InvoiceItem.is_deleted == False
+            )
+        )
+        return list(result.scalars().all())
+
+    async def update_invoice(self, invoice: Invoice) -> Invoice:
+        await self.db.flush()
+        return invoice

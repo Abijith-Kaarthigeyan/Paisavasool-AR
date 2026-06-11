@@ -1,0 +1,38 @@
+from sqlalchemy import MetaData
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase
+
+from src.config.settings import settings
+
+AR_SCHEMA = "ar"
+
+engine = create_async_engine(
+    settings.DB_ASYNC_URL,
+    echo=False,
+    pool_size=10,
+    max_overflow=10,
+    pool_timeout=10,
+    pool_recycle=3600,
+    pool_pre_ping=True,
+)
+
+AsyncSessionLocal = async_sessionmaker(
+    bind=engine,
+    class_=AsyncSession,
+    expire_on_commit=False,
+)
+
+
+async def get_async_db():
+    """FastAPI dependency to yield database session and manage transactions."""
+    async with AsyncSessionLocal() as session:
+        try:
+            yield session
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            raise
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(schema=AR_SCHEMA)

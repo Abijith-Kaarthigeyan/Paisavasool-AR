@@ -1,0 +1,58 @@
+import re
+
+
+class NormalizationService:
+    @staticmethod
+    def normalize_invoice_number(invoice_number: str) -> str:
+        """Standardizes invoice numbers into the format INV-XXXX.
+
+        Args:
+            invoice_number: The raw invoice number string.
+
+        Returns:
+            The normalized invoice number.
+        """
+        if not invoice_number:
+            return ""
+        clean = invoice_number.strip()
+        # Regex to strip "INV", any spaces/slashes/symbols, and capture the actual code/digits.
+        match = re.match(r"(?i)^inv[^a-zA-Z0-9]*(.*)$", clean)
+        if match:
+            suffix = match.group(1).strip()
+            suffix_clean = re.sub(r"[^a-zA-Z0-9]", "", suffix)
+            return f"INV-{suffix_clean.upper()}"
+        else:
+            # If no "INV" prefix but is numeric, prefix with "INV-"
+            clean_num = re.sub(r"[^a-zA-Z0-9]", "", clean)
+            if clean_num.isdigit():
+                return f"INV-{clean_num}"
+            return clean.upper()
+
+    @staticmethod
+    def normalize_customer_name(name: str) -> str:
+        """Normalizes customer name by converting to uppercase, trimming, and stripping legal suffixes.
+
+        Args:
+            name: The raw customer name.
+
+        Returns:
+            The normalized customer name.
+        """
+        if not name:
+            return ""
+        # Convert to uppercase and strip
+        name_upper = name.upper().strip()
+
+        # Suffixes to strip (matched as whole words)
+        suffixes = ["PRIVATE", "LIMITED", "PVT", "LTD", "LLP", "CORPORATION", "INC"]
+        pattern = r"\b(" + "|".join(suffixes) + r")\b"
+
+        # Loop to handle cases with multiple suffixes (e.g. PVT LTD)
+        while True:
+            cleaned = re.sub(pattern, "", name_upper, flags=re.IGNORECASE).strip()
+            cleaned = re.sub(r"\s+", " ", cleaned)
+            if cleaned == name_upper:
+                break
+            name_upper = cleaned
+
+        return name_upper

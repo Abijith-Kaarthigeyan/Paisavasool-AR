@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.pyc
+
+# UV
+.venv/
+
+# Environment
+.env
+.env.*
+
+# Ruff
+.ruff_cache/
+
+# MyPy
+.mypy_cache/
+
+# Pytest
+.pytest_cache/
+
+# Coverage
+.coverage
+htmlcov/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store

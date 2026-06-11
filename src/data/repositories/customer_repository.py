@@ -1,0 +1,101 @@
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.data.models.postgres.customer import Customer
+from src.data.models.postgres.customer_alias import CustomerAlias
+
+
+class CustomerRepository:
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def get_by_id(self, customer_id: UUID) -> Customer | None:
+        result = await self.db.execute(
+            select(Customer).where(
+                Customer.id == customer_id, Customer.is_deleted == False
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def get_by_code(self, customer_code: str) -> Customer | None:
+        result = await self.db.execute(
+            select(Customer).where(
+                Customer.customer_code == customer_code, Customer.is_deleted == False
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def get_by_name(self, customer_name: str) -> Customer | None:
+        # Match case-insensitive and stripped
+        name_clean = customer_name.strip().upper()
+        result = await self.db.execute(
+            select(Customer).where(
+                func.upper(Customer.customer_name) == name_clean,
+                Customer.is_deleted == False,
+            )
+        )
+        return result.scalars().first()
+
+    async def get_by_alias(self, alias_name: str) -> Customer | None:
+        alias_clean = alias_name.strip().upper()
+        result = await self.db.execute(
+            select(Customer)
+            .join(CustomerAlias)
+            .where(
+                func.upper(CustomerAlias.alias_name) == alias_clean,
+                Customer.is_deleted == False,
+            )
+        )
+        return result.scalars().first()
+
+    async def create_customer(
+        self,
+        *,
+        customer_name: str,
+        email: str | None = None,
+        phone: str | None = None,
+        billing_address: str | None = None,
+    ) -> Customer:
+        # Generate customer code
+        customer_code = await self.generate_next_customer_code()
+        customer = Customer(
+            customer_name=customer_name,
+            customer_code=customer_code,
+            email=email,
+            phone=phone,
+            billing_address=billing_address,
+        )
+        self.db.add(customer)
+        await self.db.flush()
+        return customer
+
+    async def create_customer_alias(
+        self, customer_id: UUID, alias_name: str
+    ) -> CustomerAlias:
+        alias = CustomerAlias(
+            customer_id=customer_id,
+            alias_name=alias_name.strip().upper(),
+        )
+        self.db.add(alias)
+        await self.db.flush()
+        return alias
+
+    async def generate_next_customer_code(self) -> str:
+        # Find maximum existing customer code format CUST-XXXXXX
+        result = await self.db.execute(
+            select(Customer.customer_code)
+            .where(Customer.customer_code.like("CUST-%"))
+            .order_by(Customer.customer_code.desc())
+            .limit(1)
+        )
+        max_code = result.scalar_one_or_none()
+        if not max_code:
+            return "CUST-000001"
+        try:
+            seq_part = max_code.split("-")[1]
+            next_num = int(seq_part) + 1
+            return f"CUST-{next_num:06d}"
+        except (IndexError, ValueError):
+            return "CUST-000001"

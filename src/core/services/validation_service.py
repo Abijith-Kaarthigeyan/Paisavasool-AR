@@ -1,0 +1,108 @@
+from datetime import date
+from typing import Any
+
+from src.core.exceptions.business_exceptions import ValidationException
+from src.observability.logging.logger import logger
+
+
+class ValidationService:
+    @staticmethod
+    def validate_invoice(invoice_data: dict[str, Any]) -> None:
+        """Validates structured invoice data based on business rules.
+
+        Args:
+            invoice_data: The dictionary of invoice data to validate.
+
+        Raises:
+            ValidationException: If any validation rule is violated.
+        """
+        # 1. Invoice Number
+        invoice_number = invoice_data.get("invoice_number")
+        if not invoice_number:
+            raise ValidationException("Invoice number is required.")
+        if not isinstance(invoice_number, str) or not invoice_number.startswith("INV-"):
+            raise ValidationException(
+                f"Invoice number format is invalid: {invoice_number}"
+            )
+
+        # 2. Customer
+        customer_name = invoice_data.get("customer_name")
+        if not customer_name or not str(customer_name).strip():
+            raise ValidationException("Customer name is required.")
+
+        # 3. Currency
+        currency = invoice_data.get("currency")
+        if not currency:
+            raise ValidationException("Currency is required.")
+        if currency not in {"INR", "USD", "EUR", "GBP"}:
+            raise ValidationException(f"Unsupported currency: {currency}")
+
+        # 4. Dates
+        invoice_date_val = invoice_data.get("invoice_date")
+        due_date_val = invoice_data.get("due_date")
+        if not invoice_date_val:
+            raise ValidationException("Invoice date is required.")
+        if not due_date_val:
+            raise ValidationException("Due date is required.")
+
+        # Convert strings to date objects if they are strings
+        def parse_date(d: Any) -> date:
+            if isinstance(d, date):
+                return d
+            if isinstance(d, str):
+                try:
+                    # ISO format parsing
+                    return date.fromisoformat(d)
+                except ValueError:
+                    # Try common parsing formats or raise
+                    raise ValidationException(f"Invalid date format: {d}")
+            raise ValidationException(f"Invalid date type: {type(d)}")
+
+        inv_date = parse_date(invoice_date_val)
+        due_date = parse_date(due_date_val)
+
+        if due_date < inv_date:
+            raise ValidationException(
+                f"Due date ({due_date}) cannot be before invoice date ({inv_date})."
+            )
+
+        # 5. Amounts
+        total_amount = float(invoice_data.get("total_amount", 0.0))
+        subtotal_amount = float(invoice_data.get("subtotal_amount", 0.0))
+        tax_amount = float(invoice_data.get("tax_amount", 0.0))
+
+        if total_amount <= 0:
+            raise ValidationException("Invoice total amount must be greater than 0.")
+
+        # 6. Items or Subtotal check
+        items = invoice_data.get("invoice_items", [])
+        if not items and subtotal_amount <= 0:
+            raise ValidationException(
+                "Either invoice_items or subtotal_amount must be present and non-zero."
+            )
+
+        # 7. Total Validation
+        if items:
+            item_sum = sum(float(item.get("amount", 0.0)) for item in items)
+            # Compare with epsilon of 0.01 to avoid float rounding issues
+            if abs((item_sum + tax_amount) - total_amount) >= 0.01:
+                logger.warning(
+                    "Total amount mismatch: items sum (%f) + tax (%f) != total (%f)",
+                    item_sum,
+                    tax_amount,
+                    total_amount,
+                )
+                raise ValidationException(
+                    f"Sum of items ({item_sum}) + tax ({tax_amount}) does not equal total amount ({total_amount})."
+                )
+        else:
+            if abs((subtotal_amount + tax_amount) - total_amount) >= 0.01:
+                logger.warning(
+                    "Total amount mismatch: subtotal (%f) + tax (%f) != total (%f)",
+                    subtotal_amount,
+                    tax_amount,
+                    total_amount,
+                )
+                raise ValidationException(
+                    f"Subtotal ({subtotal_amount}) + tax ({tax_amount}) does not equal total amount ({total_amount})."
+                )
