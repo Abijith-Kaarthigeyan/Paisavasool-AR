@@ -172,3 +172,95 @@ async def test_resolve_customer_updates_existing_blank_fields():
     assert customer.phone == "+999999"
     assert customer.billing_address == "456 Main St"
     customer_repo.db.flush.assert_called_once()
+
+
+def test_get_fallback_extraction_user_scenario():
+    from src.control.agents.invoice_extraction_agent import get_fallback_extraction
+
+    raw_text = """TECHSUPPLY SOLUTIONS PRIVATE LIMITED
+GSTIN: 33ABCDE1234F1Z5
+TAX INVOICE
+Invoice Number: 7821
+Issue Date: 10-Jun-2026
+Due Date: 10-Jul-2026
+Customer Details
+Company Name: Infosys Limited
+Email: accounts.payable@infosys.com
+Phone: +91 80 2852 0261
+Product Quantity Amount
+Dell Latitude 7450 Laptop 8 n92,000 n736,000
+Dell 24-inch Monitor 12 n14,500 n174,000
+Wireless Mouse 20 n1,200 n24,000
+Subtotal n934,000
+Tax (GST 18%) n168,120
+Total Amount n1,102,120"""
+
+    result = get_fallback_extraction(raw_text)
+
+    assert result["invoice_number"] == "7821"
+    assert result["customer_name"] == "Infosys Limited"
+    assert result["invoice_date"] == "10-Jun-2026"
+    assert result["due_date"] == "10-Jul-2026"
+    assert result["currency"] == "INR"
+    assert result["customer_email"] == "accounts.payable@infosys.com"
+    assert result["customer_phone"] == "+91 80 2852 0261"
+    assert result["subtotal_amount"] == 934000.0
+    assert result["tax_amount"] == 168120.0
+    assert result["total_amount"] == 1102120.0
+
+    items = result["invoice_items"]
+    assert len(items) == 3
+
+    assert items[0]["description"] == "Dell Latitude 7450 Laptop"
+    assert items[0]["quantity"] == 8.0
+    assert items[0]["unit_price"] == 92000.0
+    assert items[0]["amount"] == 736000.0
+
+    assert items[1]["description"] == "Dell 24-inch Monitor"
+    assert items[1]["quantity"] == 12.0
+    assert items[1]["unit_price"] == 14500.0
+    assert items[1]["amount"] == 174000.0
+
+    assert items[2]["description"] == "Wireless Mouse"
+    assert items[2]["quantity"] == 20.0
+    assert items[2]["unit_price"] == 1200.0
+    assert items[2]["amount"] == 24000.0
+
+
+@pytest.mark.asyncio
+async def test_generate_next_customer_code_ignores_non_numeric():
+    from unittest.mock import AsyncMock, MagicMock
+
+    from src.data.repositories.customer_repository import CustomerRepository
+
+    db_session = AsyncMock()
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = [
+        "CUST-000001",
+        "CUST-UNKNOWN",
+        "CUST-000042",
+        "CUST-9999999",
+    ]
+    db_session.execute.return_value = mock_result
+
+    repo = CustomerRepository(db_session)
+    next_code = await repo.generate_next_customer_code()
+
+    assert next_code == "CUST-000043"
+
+
+@pytest.mark.asyncio
+async def test_generate_next_customer_code_empty_db():
+    from unittest.mock import AsyncMock, MagicMock
+
+    from src.data.repositories.customer_repository import CustomerRepository
+
+    db_session = AsyncMock()
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = []
+    db_session.execute.return_value = mock_result
+
+    repo = CustomerRepository(db_session)
+    next_code = await repo.generate_next_customer_code()
+
+    assert next_code == "CUST-000001"

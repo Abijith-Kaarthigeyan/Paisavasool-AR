@@ -43,6 +43,18 @@ class NormalizationService:
         # Convert to uppercase and strip
         name_upper = name.upper().strip()
 
+        # Check if name is a generic placeholder representing unknown or not applicable
+        if name_upper in {
+            "UNKNOWN",
+            "UNKNOWN CUSTOMER",
+            "N/A",
+            "NA",
+            "NONE",
+            "NOT AVAILABLE",
+            "NULL",
+        }:
+            return ""
+
         # Suffixes to strip (matched as whole words)
         suffixes = ["PRIVATE", "LIMITED", "PVT", "LTD", "LLP", "CORPORATION", "INC"]
         pattern = r"\b(" + "|".join(suffixes) + r")\b"

@@ -63,15 +63,18 @@ class MatchingService:
             normalized_name = NormalizationService.normalize_customer_name(
                 customer_name
             )
-            # Try customer lookup by name
-            resolved_customer = await self.customer_repository.get_by_name(
-                normalized_name
-            )
-            if not resolved_customer:
-                # Try alias lookup
-                resolved_customer = await self.customer_alias_repository.get_by_alias(
+            if normalized_name:
+                # Try customer lookup by name
+                resolved_customer = await self.customer_repository.get_by_name(
                     normalized_name
                 )
+                if not resolved_customer:
+                    # Try alias lookup
+                    resolved_customer = (
+                        await self.customer_alias_repository.get_by_alias(
+                            normalized_name
+                        )
+                    )
 
         # Fallback: resolve customer from the first invoice if customer_name is missing/empty
         if not resolved_customer and invoice_ids:

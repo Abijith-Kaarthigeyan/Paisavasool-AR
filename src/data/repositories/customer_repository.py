@@ -99,21 +99,29 @@ class CustomerRepository:
 
     async def generate_next_customer_code(self) -> str:
         # Find maximum existing customer code format CUST-XXXXXX
+        # Retrieve all candidate codes matching CUST-% to parse safely in Python
+        import re
+
         result = await self.db.execute(
-            select(Customer.customer_code)
-            .where(Customer.customer_code.like("CUST-%"))
-            .order_by(Customer.customer_code.desc())
-            .limit(1)
+            select(Customer.customer_code).where(Customer.customer_code.like("CUST-%"))
         )
-        max_code = result.scalar_one_or_none()
-        if not max_code:
-            return "CUST-000001"
-        try:
-            seq_part = max_code.split("-")[1]
-            next_num = int(seq_part) + 1
-            return f"CUST-{next_num:06d}"
-        except (IndexError, ValueError):
-            return "CUST-000001"
+        codes = result.scalars().all()
+
+        max_num = 0
+        for code in codes:
+            try:
+                if re.match(r"^CUST-\d{6}$", code):
+                    seq_part = code.split("-")[1]
+                    num = int(seq_part)
+                    if num > max_num:
+                        max_num = num
+            except Exception:
+                continue
+
+        next_num = (max_num + 1) % 1000000
+        if next_num == 0:
+            next_num = 1
+        return f"CUST-{next_num:06d}"
 
     async def get_customers_with_open_invoices(self) -> list[Customer]:
         """Retrieves customers who have open outstanding invoices.

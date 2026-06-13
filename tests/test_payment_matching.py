@@ -93,7 +93,7 @@ async def seed_data(db_session: AsyncSession):
     """Seeds a customer, customer alias, batch, and outstanding invoices."""
     # 1. Customer
     cust = Customer(
-        customer_code="CUST-999999",
+        customer_code="CUST-000999",
         customer_name="ACME INDUSTRIAL CORP",
     )
     db_session.add(cust)
@@ -284,6 +284,41 @@ def test_confidence_service():
     )
     assert res_no_inv["confidence"] == 85.0
     assert res_no_inv["decision_status"] == "REVIEW_REQUIRED"
+
+
+@pytest.mark.asyncio
+async def test_matching_service_with_placeholder_customer(
+    db_session: AsyncSession, seed_data
+):
+    """Verify that placeholder customer names are skipped to allow matching via fallback."""
+    from src.core.services.matching_service import MatchingService
+    from src.data.repositories.customer_alias_repository import CustomerAliasRepository
+    from src.data.repositories.customer_repository import CustomerRepository
+    from src.data.repositories.invoice_repository import InvoiceRepository
+
+    invoice_repo = InvoiceRepository(db_session)
+    customer_repo = CustomerRepository(db_session)
+    alias_repo = CustomerAliasRepository(db_session)
+    matching_service = MatchingService(invoice_repo, customer_repo, alias_repo)
+
+    # 1. Seed the UNKNOWN CUSTOMER
+    unk_cust = Customer(
+        customer_code="CUST-000000",
+        customer_name="UNKNOWN CUSTOMER",
+    )
+    db_session.add(unk_cust)
+    await db_session.flush()
+
+    # Invoices INV-002 and INV-003 belong to ACME (seeded in seed_data)
+    # 2. Call find_exact_matches with customer_name="UNKNOWN CUSTOMER"
+    result = await matching_service.find_exact_matches(
+        customer_name="UNKNOWN CUSTOMER", invoice_ids=["INV-002", "INV-003"]
+    )
+
+    # It should successfully match to the ACME customer since "UNKNOWN CUSTOMER" is a placeholder
+    assert result["status"] == "MATCH_FOUND"
+    assert result["matched_customer_id"] == seed_data["customer"].id
+    assert len(result["matched_invoice_ids"]) == 2
 
 
 # =====================================================================
