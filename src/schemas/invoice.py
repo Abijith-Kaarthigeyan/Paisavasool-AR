@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from src.schemas.customer import CustomerResponse
+
 SupportedCurrency = Literal["INR", "USD", "EUR", "GBP"]
 InvoiceStatus = Literal[
     "PENDING", "PARTIALLY_PAID", "PAID", "OVERDUE", "DISPUTED", "CANCELLED", "DRAFT"
@@ -53,6 +55,7 @@ class InvoiceBase(BaseModel):
 class InvoiceResponse(InvoiceBase):
     id: UUID
     customer_id: UUID
+    customer: CustomerResponse | None = None
     batch_id: UUID
     created_at: datetime
     updated_at: datetime

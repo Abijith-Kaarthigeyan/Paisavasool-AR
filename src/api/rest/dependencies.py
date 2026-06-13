@@ -15,6 +15,7 @@ from src.data.clients.postgres_client import get_async_db
 from src.data.repositories.audit_repository import AuditRepository
 from src.data.repositories.batch_repository import BatchRepository
 from src.data.repositories.customer_credit_repository import CustomerCreditRepository
+from src.data.repositories.customer_repository import CustomerRepository
 from src.data.repositories.invoice_repository import InvoiceRepository
 from src.data.repositories.matching_decision_repository import (
     MatchingDecisionRepository,
@@ -104,3 +105,15 @@ def get_payment_repository(
     db: AsyncSession = Depends(get_async_db),
 ) -> PaymentRepository:
     return PaymentRepository(db)
+
+
+def get_customer_repository(
+    db: AsyncSession = Depends(get_async_db),
+) -> CustomerRepository:
+    return CustomerRepository(db)
+
+
+def get_customer_credit_repository(
+    db: AsyncSession = Depends(get_async_db),
+) -> CustomerCreditRepository:
+    return CustomerCreditRepository(db)

@@ -78,8 +78,12 @@ class BatchRepository:
         return list(result.scalars().all())
 
     async def get_batch_invoices(self, batch_id: UUID) -> list[Invoice]:
+        from sqlalchemy.orm import joinedload
+
         result = await self.db.execute(
-            select(Invoice).where(Invoice.batch_id == batch_id, not Invoice.is_deleted)
+            select(Invoice)
+            .options(joinedload(Invoice.customer))
+            .where(Invoice.batch_id == batch_id, Invoice.is_deleted.is_(False))
         )
         return list(result.scalars().all())
 

@@ -26,6 +26,7 @@ class PaymentUploadResponse(BaseModel):
     processing_started_at: datetime | None = None
     processing_completed_at: datetime | None = None
     error_message: str | None = None
+    raw_text: str | None = None
     created_at: datetime
     updated_at: datetime
 

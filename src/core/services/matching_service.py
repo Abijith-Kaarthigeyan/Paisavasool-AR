@@ -73,6 +73,17 @@ class MatchingService:
                     normalized_name
                 )
 
+        # Fallback: resolve customer from the first invoice if customer_name is missing/empty
+        if not resolved_customer and invoice_ids:
+            first_inv_num = NormalizationService.normalize_invoice_number(
+                invoice_ids[0]
+            )
+            first_invoice = await self.invoice_repository.get_by_number(first_inv_num)
+            if first_invoice:
+                resolved_customer = await self.customer_repository.get_by_id(
+                    first_invoice.customer_id
+                )
+
         if not resolved_customer:
             logger.info("Could not resolve customer exactly. Direct matching skipped.")
             return {

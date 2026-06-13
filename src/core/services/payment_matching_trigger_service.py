@@ -123,7 +123,7 @@ class PaymentMatchingTriggerService:
         final_state_dict = await workflow.graph.ainvoke(initial_state.model_dump())
         final_state = PaymentMatchingState(**final_state_dict)
 
-        if final_state.payment_status == "FAILED":
+        if final_state.payment_status == "FAILED" and final_state.error_message:
             logger.error("Workflow failed: %s", final_state.error_message)
             raise Exception(
                 f"Payment matching workflow failed: {final_state.error_message}"

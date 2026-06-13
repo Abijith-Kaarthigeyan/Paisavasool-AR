@@ -12,12 +12,27 @@ class CustomerRepository:
         self.db = db
 
     async def get_by_id(self, customer_id: UUID) -> Customer | None:
+        from sqlalchemy.orm import selectinload
+
         result = await self.db.execute(
-            select(Customer).where(
-                Customer.id == customer_id, Customer.is_deleted.is_(False)
-            )
+            select(Customer)
+            .options(selectinload(Customer.aliases))
+            .where(Customer.id == customer_id, Customer.is_deleted.is_(False))
         )
         return result.scalar_one_or_none()
+
+    async def list_all(self, limit: int = 100, offset: int = 0) -> list[Customer]:
+        from sqlalchemy.orm import selectinload
+
+        result = await self.db.execute(
+            select(Customer)
+            .options(selectinload(Customer.aliases))
+            .where(Customer.is_deleted.is_(False))
+            .order_by(Customer.customer_name.asc())
+            .limit(limit)
+            .offset(offset)
+        )
+        return list(result.scalars().all())
 
     async def get_by_code(self, customer_code: str) -> Customer | None:
         result = await self.db.execute(

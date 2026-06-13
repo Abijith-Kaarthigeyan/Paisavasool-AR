@@ -41,13 +41,7 @@ class ConfidenceService:
                 "Confidence: {conf:.1f}%"
             )
 
-        # Apply thresholds
-        if confidence >= 95.0:
-            status = "AUTO_APPROVED"
-        elif confidence >= 80.0:
-            status = "REVIEW_REQUIRED"
-        else:
-            status = "REJECTED"
+        status = "AUTO_APPROVED" if confidence >= 95.0 else "REVIEW_REQUIRED"
 
         reason = reason_template.format(
             inv_score=invoice_score, cust_score=customer_score, conf=confidence

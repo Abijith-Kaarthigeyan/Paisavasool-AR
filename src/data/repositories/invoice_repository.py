@@ -12,10 +12,12 @@ class InvoiceRepository:
         self.db = db
 
     async def get_by_id(self, invoice_id: UUID) -> Invoice | None:
+        from sqlalchemy.orm import joinedload
+
         result = await self.db.execute(
-            select(Invoice).where(
-                Invoice.id == invoice_id, Invoice.is_deleted.is_(False)
-            )
+            select(Invoice)
+            .options(joinedload(Invoice.customer))
+            .where(Invoice.id == invoice_id, Invoice.is_deleted.is_(False))
         )
         return result.scalar_one_or_none()
 
@@ -85,7 +87,13 @@ class InvoiceRepository:
         limit: int = 100,
         offset: int = 0,
     ) -> list[Invoice]:
-        query = select(Invoice).where(Invoice.is_deleted.is_(False))
+        from sqlalchemy.orm import joinedload
+
+        query = (
+            select(Invoice)
+            .options(joinedload(Invoice.customer))
+            .where(Invoice.is_deleted.is_(False))
+        )
         if customer_id:
             query = query.where(Invoice.customer_id == customer_id)
         if status:

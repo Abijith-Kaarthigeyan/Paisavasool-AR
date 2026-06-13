@@ -15,8 +15,8 @@ class NormalizationService:
         if not invoice_number:
             return ""
         clean = invoice_number.strip()
-        # Regex to strip "INV", any spaces/slashes/symbols, and capture the actual code/digits.
-        match = re.match(r"(?i)^inv[^a-zA-Z0-9]*(.*)$", clean)
+        # Regex to strip "INV" or "INVOICE", any spaces/slashes/symbols, and capture the actual code/digits.
+        match = re.match(r"(?i)^(?:invoice|inv)[^a-zA-Z0-9]*(.*)$", clean)
         if match:
             suffix = match.group(1).strip()
             suffix_clean = re.sub(r"[^a-zA-Z0-9]", "", suffix)

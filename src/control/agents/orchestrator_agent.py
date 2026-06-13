@@ -124,6 +124,7 @@ class PaymentMatchingWorkflow:
         builder.add_node("confidence", self.confidence_node)
         builder.add_node("settlement", self.settlement_node)
         builder.add_node("review", self.review_node)
+        builder.add_node("reject", self.reject_node)
 
         # Setup entry point
         builder.set_entry_point("orchestrator")
@@ -164,12 +165,13 @@ class PaymentMatchingWorkflow:
             {
                 "settle": "settlement",
                 "review": "review",
-                "reject": END,
+                "reject": "reject",
             },
         )
 
         builder.add_edge("settlement", END)
         builder.add_edge("review", END)
+        builder.add_edge("reject", END)
 
         return builder.compile()
 
@@ -362,14 +364,8 @@ class PaymentMatchingWorkflow:
             customer_score=state.confidence or 0.0,
         )
 
-        # Override score_eval details if we already computed combined confidence
         confidence_val = state.confidence or 0.0
-        if confidence_val >= 95.0:
-            status = "AUTO_APPROVED"
-        elif confidence_val >= 80.0:
-            status = "REVIEW_REQUIRED"
-        else:
-            status = "REJECTED"
+        status = "AUTO_APPROVED" if confidence_val >= 95.0 else "REVIEW_REQUIRED"
 
         return {
             "confidence": confidence_val,
@@ -456,6 +452,59 @@ class PaymentMatchingWorkflow:
         return {
             "settlement_result": summary,
             "payment_status": "SETTLED",
+        }
+
+    async def reject_node(self, state: PaymentMatchingState) -> dict:
+        """Handles rejection of payments with low confidence scores."""
+        logger.info("Executing Reject Node for payment: %s", state.payment_id)
+
+        # 1. Update PaymentUpload status to FAILED
+        upload = await self.payment_upload_repository.get_by_id(state.payment_upload_id)
+        if upload:
+            upload.status = "FAILED"
+            upload.error_message = (
+                "Rejected due to low matching confidence (%.1f%%)."
+                % (state.confidence or 0.0)
+            )
+            await self.payment_upload_repository.update_payment_upload(upload)
+
+        # 2. Update Payment status to REJECTED
+        payment = None
+        if state.payment_id:
+            payment = await self.payment_creation_service.payment_repository.get_by_id(
+                state.payment_id
+            )
+            if payment:
+                payment.status = "REJECTED"
+                await self.payment_creation_service.payment_repository.update_payment(
+                    payment
+                )
+
+        # 3. Create Matching Decision record
+        if state.payment_id:
+            await self.settlement_service.matching_decision_repository.create_decision(
+                payment_id=state.payment_id,
+                decision_type="NO_INVOICE"
+                if not state.invoice_ids
+                else "SINGLE_INVOICE",
+                confidence=state.confidence or 0.0,
+                decision_reason="Rejected due to low matching confidence (%.1f%%)."
+                % (state.confidence or 0.0),
+                decision_status="REJECTED",
+                created_by=None,
+            )
+
+        # 4. Record Audit Logs
+        await self.settlement_service.audit_service.log_event(
+            action="PAYMENT_REJECTED",
+            entity_type="Payment",
+            entity_id=state.payment_id,
+            user_id=upload.uploaded_by if upload else None,
+            metadata={"confidence": state.confidence},
+        )
+
+        return {
+            "payment_status": "FAILED",
         }
 
     # --- Routing Helper Methods ---

@@ -85,3 +85,19 @@ class PaymentRepository:
         """
         await self.db.flush()
         return payment
+
+    async def get_payments_by_customer_id(self, customer_id: UUID) -> list[Payment]:
+        """Lists all payments associated with a specific customer.
+
+        Args:
+            customer_id: The UUID of the customer.
+
+        Returns:
+            A list of Payment entities.
+        """
+        result = await self.db.execute(
+            select(Payment).where(
+                Payment.customer_id == customer_id, Payment.is_deleted.is_(False)
+            )
+        )
+        return list(result.scalars().all())
