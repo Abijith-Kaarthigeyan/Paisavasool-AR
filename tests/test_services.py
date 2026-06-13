@@ -106,3 +106,69 @@ def test_validation_service_invalid_date():
         "before" in str(exc_info.value).lower()
         or "due date" in str(exc_info.value).lower()
     )
+
+
+@pytest.mark.asyncio
+async def test_resolve_customer_extracts_contact_info():
+    from unittest.mock import AsyncMock
+
+    from src.core.services.customer_resolution_service import CustomerResolutionService
+
+    customer_repo = AsyncMock()
+    customer_repo.get_by_name.return_value = None
+    customer_repo.get_by_alias.return_value = None
+
+    mock_customer = AsyncMock()
+    mock_customer.id = "dummy-id"
+    mock_customer.customer_name = "TEST CORP"
+    customer_repo.create_customer.return_value = mock_customer
+
+    service = CustomerResolutionService(customer_repo)
+    customer, created = await service.resolve_customer(
+        raw_customer_name="Test Corp",
+        email="billing@testcorp.com",
+        phone="+12345678",
+        billing_address="123 Corporate Way",
+    )
+
+    assert created is True
+    assert customer.customer_name == "TEST CORP"
+    customer_repo.create_customer.assert_called_once_with(
+        customer_name="TEST CORP",
+        email="billing@testcorp.com",
+        phone="+12345678",
+        billing_address="123 Corporate Way",
+    )
+
+
+@pytest.mark.asyncio
+async def test_resolve_customer_updates_existing_blank_fields():
+    from unittest.mock import AsyncMock, MagicMock
+
+    from src.core.services.customer_resolution_service import CustomerResolutionService
+    from src.data.models.postgres.customer import Customer
+
+    customer_repo = AsyncMock()
+    existing_customer = MagicMock(spec=Customer)
+    existing_customer.id = "existing-id"
+    existing_customer.customer_name = "TEST CORP"
+    existing_customer.email = None
+    existing_customer.phone = None
+    existing_customer.billing_address = None
+
+    customer_repo.get_by_name.return_value = existing_customer
+    customer_repo.db = AsyncMock()
+
+    service = CustomerResolutionService(customer_repo)
+    customer, created = await service.resolve_customer(
+        raw_customer_name="Test Corp",
+        email="updated@testcorp.com",
+        phone="+999999",
+        billing_address="456 Main St",
+    )
+
+    assert created is False
+    assert customer.email == "updated@testcorp.com"
+    assert customer.phone == "+999999"
+    assert customer.billing_address == "456 Main St"
+    customer_repo.db.flush.assert_called_once()

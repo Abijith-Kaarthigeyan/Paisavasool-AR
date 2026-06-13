@@ -69,6 +69,11 @@ def get_fallback_extraction(text: str) -> dict[str, Any]:
     inv_date_match = re_find(r"(?i)Invoice\s*Date:?\s*\n?([^\n\r]+)", text)
     due_date_match = re_find(r"(?i)Due\s*Date:?\s*\n?([^\n\r]+)", text)
     currency_match = re_find(r"(?i)Currency:?\s*([A-Z]{3})", text) or "INR"
+    email_match = re_find(
+        r"(?i)Email:?\s*([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})", text
+    )
+    phone_match = re_find(r"(?i)Phone:?\s*([+0-9\s-]+)", text)
+    address_match = re_find(r"(?i)Address:?\s*\n?([^\n\r]+)", text)
 
     # Try parsing amounts
     total_match = re_find(r"(?i)Total:?\s*([0-9.,]+)", text)
@@ -113,6 +118,9 @@ def get_fallback_extraction(text: str) -> dict[str, Any]:
         "subtotal_amount": subtotal,
         "tax_amount": tax,
         "total_amount": total,
+        "customer_email": email_match,
+        "customer_phone": phone_match,
+        "customer_address": address_match,
         "invoice_items": items,
     }
 
@@ -306,7 +314,15 @@ async def customer_resolution_node(
     audit_service = AuditService(audit_repo)
 
     raw_cust_name = state.extracted_invoice.get("customer_name", "UNKNOWN")
-    customer, created = await customer_service.resolve_customer(raw_cust_name)
+    email = state.extracted_invoice.get("customer_email")
+    phone = state.extracted_invoice.get("customer_phone")
+    billing_address = state.extracted_invoice.get("customer_address")
+    customer, created = await customer_service.resolve_customer(
+        raw_cust_name,
+        email=email,
+        phone=phone,
+        billing_address=billing_address,
+    )
 
     # Audit customer event inside this transaction
     if created:

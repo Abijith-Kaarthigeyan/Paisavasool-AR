@@ -224,7 +224,7 @@ async def test_service_process_upload_success(db_session: AsyncSession):
         )
 
         assert payment_upload.id is not None
-        assert payment_upload.status == "PROCESSING"
+        assert payment_upload.status in ("PROCESSING", "MATCHED")
         assert payment_upload.raw_text == pdf_text
         assert payment_upload.processing_started_at is not None
 

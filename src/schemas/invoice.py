@@ -37,6 +37,9 @@ class ExtractedInvoiceSchema(BaseModel):
     subtotal_amount: float
     tax_amount: float
     total_amount: float
+    customer_email: str | None = None
+    customer_phone: str | None = None
+    customer_address: str | None = None
     invoice_items: list[InvoiceItemBase] = Field(default_factory=list)
 
 
