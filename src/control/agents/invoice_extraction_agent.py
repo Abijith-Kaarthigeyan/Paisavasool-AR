@@ -48,7 +48,6 @@ class InvoiceUploadState(BaseModel):
     batch_status: str = "PROCESSING"
 
 
-# Extraction Agent Prompts
 EXTRACTION_PROMPT = """You are an expert financial invoice extraction AI.
 Extract the structured fields from the raw text of the invoice provided below.
 
@@ -56,6 +55,7 @@ Invoice Text:
 {invoice_text}
 
 Provide output matching the structured schema exactly.
+Make sure to extract the customer's email (customer_email), phone number (customer_phone), and billing address (customer_address) if they are present in the invoice text.
 If detailed invoice items are not listed in the invoice, leave the invoice_items list empty and make sure to capture the subtotal_amount.
 """
 
