@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.services.audit_service import AuditService
 from src.core.services.batch_service import BatchService
+from src.core.services.email_reader_service import EmailReaderService
 from src.core.services.invoice_creation_service import InvoiceCreationService
 from src.core.services.invoice_domain_service import InvoiceDomainService
 from src.core.services.payment_matching_trigger_service import (
@@ -63,6 +64,17 @@ def get_payment_upload_service(
         payment_upload_repository=PaymentUploadRepository(db=db),
         matching_trigger_service=trigger_service,
         audit_service=AuditService(audit_repository=AuditRepository(db=db)),
+    )
+
+
+def get_email_reader_service(
+    payment_upload_service: PaymentUploadService = Depends(get_payment_upload_service),
+) -> EmailReaderService:
+    from src.config.settings import settings
+
+    return EmailReaderService(
+        payment_upload_service=payment_upload_service,
+        settings=settings,
     )
 
 

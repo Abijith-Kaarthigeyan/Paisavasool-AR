@@ -20,6 +20,16 @@ class Settings(BaseSettings):
     GEMINI_MODEL_NAME: str = "gemini-2.5-flash"
     OPENROUTER_API_KEY: str = ""
 
+    # Gmail API Configurations
+    GMAIL_CLIENT_ID: str = (
+        "339784682977-2mohqo8g1ogm6g2g7tlcf4ff6nottpuu.apps.googleusercontent.com"
+    )
+    GMAIL_CLIENT_SECRET: str = ""
+    GMAIL_TOKEN_JSON: str = ""
+    GMAIL_TOKEN_PATH: str = "token.json"
+    EMAIL_POLLING_INTERVAL_SECONDS: int = 300
+    EMAIL_POLLING_ENABLED: bool = True
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 

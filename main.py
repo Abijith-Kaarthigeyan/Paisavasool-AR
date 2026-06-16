@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -20,13 +21,66 @@ from src.core.exceptions.handlers import (
     global_exception_handler,
     validation_exception_handler,
 )
+from src.observability.logging.logger import logger
+
+
+async def email_polling_loop() -> None:
+    """Asynchronous background worker task that polls Gmail for new payments."""
+    logger.info("Initializing background email polling task...")
+    # Give the application a few seconds to fully start up and stabilize
+    await asyncio.sleep(5)
+
+    while True:
+        try:
+            from src.core.services.audit_service import AuditService
+            from src.core.services.email_reader_service import EmailReaderService
+            from src.core.services.payment_matching_trigger_service import (
+                PaymentMatchingTriggerService,
+            )
+            from src.core.services.payment_upload_service import PaymentUploadService
+            from src.data.clients.postgres_client import AsyncSessionLocal
+            from src.data.repositories.audit_repository import AuditRepository
+            from src.data.repositories.payment_upload_repository import (
+                PaymentUploadRepository,
+            )
+
+            async with AsyncSessionLocal() as db:
+                repo = PaymentUploadRepository(db)
+                audit_service = AuditService(AuditRepository(db))
+                trigger_service = PaymentMatchingTriggerService()
+                upload_service = PaymentUploadService(
+                    payment_upload_repository=repo,
+                    matching_trigger_service=trigger_service,
+                    audit_service=audit_service,
+                )
+                reader = EmailReaderService(
+                    payment_upload_service=upload_service,
+                    settings=settings,
+                )
+
+            await reader.process_unread_emails()
+        except Exception as e:
+            logger.error(
+                "Exception in background email polling loop: %s",
+                str(e),
+                exc_info=True,
+            )
+
+        await asyncio.sleep(settings.EMAIL_POLLING_INTERVAL_SECONDS)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup operations (e.g. database connections check or queue initialization)
+    polling_task = None
+    if settings.EMAIL_POLLING_ENABLED:
+        polling_task = asyncio.create_task(email_polling_loop())
     yield
     # Shutdown operations
+    if polling_task:
+        polling_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await polling_task
 
 
 app = FastAPI(
@@ -59,7 +113,33 @@ async def root():
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "ar-service"}
+    from fastapi import Response
+
+    from src.observability.health_check import check_postgres, check_redis
+
+    postgres_ok = await check_postgres()
+    redis_ok = check_redis()
+
+    status = "ok" if (postgres_ok and redis_ok) else "degraded"
+    content = {
+        "status": status,
+        "service": "ar-service",
+        "postgres": "connected" if postgres_ok else "disconnected",
+        "redis": "connected" if redis_ok else "disconnected",
+    }
+
+    status_code = 200 if status == "ok" else 503
+    return Response(
+        content=import_json_dumps(content),
+        media_type="application/json",
+        status_code=status_code,
+    )
+
+
+def import_json_dumps(data):
+    import json
+
+    return json.dumps(data)
 
 
 # Register Middlewares (note: middleware execution order is bottom-to-top)

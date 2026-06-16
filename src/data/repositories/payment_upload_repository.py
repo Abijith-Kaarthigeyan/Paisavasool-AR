@@ -86,6 +86,23 @@ class PaymentUploadRepository:
         result = await self.db.execute(query)
         return list(result.scalars().all())
 
+    async def get_by_file_name(self, file_name: str) -> PaymentUpload | None:
+        """Retrieves a payment upload record by its file name, ignoring soft-deleted records.
+
+        Args:
+            file_name: The file name of the payment upload.
+
+        Returns:
+            The PaymentUpload object or None if not found.
+        """
+        result = await self.db.execute(
+            select(PaymentUpload).where(
+                PaymentUpload.file_name == file_name,
+                PaymentUpload.is_deleted.is_(False),
+            )
+        )
+        return result.scalar_one_or_none()
+
     async def update_payment_upload(
         self, payment_upload: PaymentUpload
     ) -> PaymentUpload:

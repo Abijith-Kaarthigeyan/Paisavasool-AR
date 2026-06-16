@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -211,11 +211,17 @@ async def test_service_process_upload_success(db_session: AsyncSession):
     user_id = uuid4()
     pdf_text = "PAYMENT CONFIRMATION\nINV-1001"
 
-    # Mock PDF Extraction
-    with patch(
-        "src.core.services.pdf_extraction_service.PDFExtractionService.extract_text"
-    ) as mock_extract:
+    # Mock PDF Extraction and Celery Task Delay
+    with (
+        patch(
+            "src.core.services.pdf_extraction_service.PDFExtractionService.extract_text"
+        ) as mock_extract,
+        patch(
+            "src.core.services.payment_matching_trigger_service.process_payment_matching_task.delay"
+        ) as mock_delay,
+    ):
         mock_extract.return_value = pdf_text
+        mock_delay.return_value = MagicMock(id="mock-task-id")
 
         payment_upload = await service.process_payment_upload(
             file_name="payment.pdf",
@@ -392,3 +398,71 @@ async def test_api_get_status_and_metadata(mock_jwt_auth, db_session: AsyncSessi
             )
             assert err_resp.status_code == 404
             assert "not found" in err_resp.json()["error"]["message"].lower()
+
+
+async def test_repository_get_by_file_name(db_session: AsyncSession):
+    """Verifies that PaymentUploadRepository.get_by_file_name correctly retrieves records."""
+    repo = PaymentUploadRepository(db_session)
+    user_id = uuid4()
+
+    # Store record
+    await repo.create_payment_upload(
+        file_name="EMAIL_msg123",
+        raw_text="Extracted text data",
+        uploaded_by=user_id,
+    )
+
+    # Query record
+    fetched = await repo.get_by_file_name("EMAIL_msg123")
+    assert fetched is not None
+    assert fetched.file_name == "EMAIL_msg123"
+
+    # Query non-existent record
+    non_existent = await repo.get_by_file_name("EMAIL_not_exist")
+    assert non_existent is None
+
+
+async def test_service_create_upload_email_success(db_session: AsyncSession):
+    """Verifies that create_upload emits email-specific audit events when file name starts with EMAIL_."""
+    repo = PaymentUploadRepository(db_session)
+    trigger = PaymentMatchingTriggerService()
+    audit_repo = AuditRepository(db_session)
+    audit = AuditService(audit_repo)
+
+    service = PaymentUploadService(
+        payment_upload_repository=repo,
+        matching_trigger_service=trigger,
+        audit_service=audit,
+    )
+
+    # Mock trigger
+    with patch.object(
+        trigger, "trigger_matching_workflow", new_callable=AsyncMock
+    ) as mock_trigger:
+        payment_upload = await service.create_upload(
+            raw_text="Payment of INR 1000 against INV-1001",
+            file_name="EMAIL_test_msg_id",
+        )
+
+        assert payment_upload.id is not None
+        assert payment_upload.status in ("PROCESSING", "MATCHED")
+        assert payment_upload.file_name == "EMAIL_test_msg_id"
+
+        # Verify matching workflow triggered
+        mock_trigger.assert_called_once()
+
+        # Verify correct email audit events
+        result = await db_session.execute(
+            select(AuditLog).where(
+                AuditLog.entity_id == payment_upload.id,
+                AuditLog.entity_type == "PaymentUpload",
+            )
+        )
+        logs = result.scalars().all()
+        actions = [log.action for log in logs]
+
+        assert "PAYMENT_EMAIL_QUALIFIED" in actions
+        assert "PAYMENT_UPLOAD_PROCESSING" in actions
+        assert "PAYMENT_EMAIL_PROCESSED" in actions
+        assert "PAYMENT_UPLOAD_CREATED" not in actions
+        assert "PAYMENT_MATCHING_TRIGGERED" not in actions
