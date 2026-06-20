@@ -1,4 +1,7 @@
+from src.data.models.postgres.aging_snapshot import AgingSnapshot
 from src.data.models.postgres.audit_log import AuditLog
+from src.data.models.postgres.collection_activity import CollectionActivity
+from src.data.models.postgres.collection_case import CollectionCase
 from src.data.models.postgres.customer import Customer
 from src.data.models.postgres.customer_alias import CustomerAlias
 from src.data.models.postgres.customer_credit import CustomerCredit
@@ -10,9 +13,13 @@ from src.data.models.postgres.invoice_upload_file import InvoiceUploadFile
 from src.data.models.postgres.matching_decision import MatchingDecision
 from src.data.models.postgres.payment import Payment
 from src.data.models.postgres.payment_match import PaymentMatch
+from src.data.models.postgres.payment_promise import PaymentPromise
 from src.data.models.postgres.payment_review_queue import PaymentReviewQueue
 from src.data.models.postgres.payment_upload import PaymentUpload
+from src.data.models.postgres.reminder_history import ReminderHistory
+from src.data.models.postgres.reminder_template import ReminderTemplate
 from src.data.models.postgres.review_queue import ReviewQueue
+from src.data.models.postgres.user_mapping import RoleMapping, UserMapping
 
 __all__ = [
     "Customer",
@@ -30,4 +37,12 @@ __all__ = [
     "PaymentReviewQueue",
     "MatchingDecision",
     "PaymentUpload",
+    "RoleMapping",
+    "UserMapping",
+    "CollectionCase",
+    "CollectionActivity",
+    "PaymentPromise",
+    "ReminderTemplate",
+    "ReminderHistory",
+    "AgingSnapshot",
 ]

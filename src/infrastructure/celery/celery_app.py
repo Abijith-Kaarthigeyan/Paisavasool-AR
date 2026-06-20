@@ -1,6 +1,7 @@
 from typing import Any
 
 from celery import Celery
+from celery.schedules import crontab
 from celery.signals import worker_process_init
 from kombu import Queue
 
@@ -10,7 +11,10 @@ celery_app = Celery(
     "paisavasool",
     broker=settings.REDIS_URL,
     backend=settings.REDIS_URL,
-    include=["src.background.tasks.payment_matching_tasks"],
+    include=[
+        "src.background.tasks.payment_matching_tasks",
+        "src.background.tasks.collections_tasks",
+    ],
 )
 
 
@@ -46,10 +50,35 @@ celery_app.conf.update(
     task_queues=[
         Queue("celery"),
         Queue("payment_matching"),
+        Queue("aging_queue"),
+        Queue("notification_queue"),
     ],
     task_routes={
         "src.background.tasks.payment_matching_tasks.process_payment_matching_task": {
             "queue": "payment_matching"
-        }
+        },
+        "src.background.tasks.collections_tasks.run_daily_aging": {
+            "queue": "aging_queue"
+        },
+        "src.background.tasks.collections_tasks.monitor_collection_cases": {
+            "queue": "aging_queue"
+        },
+        "src.background.tasks.collections_tasks.generate_reminders": {
+            "queue": "notification_queue"
+        },
+    },
+    beat_schedule={
+        "run-daily-aging-job": {
+            "task": "src.background.tasks.collections_tasks.run_daily_aging",
+            "schedule": crontab(hour=1, minute=0),
+        },
+        "monitor-collection-cases-job": {
+            "task": "src.background.tasks.collections_tasks.monitor_collection_cases",
+            "schedule": crontab(minute=0),
+        },
+        "generate-reminders-job": {
+            "task": "src.background.tasks.collections_tasks.generate_reminders",
+            "schedule": crontab(hour=9, minute=0),
+        },
     },
 )

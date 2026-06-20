@@ -1,8 +1,47 @@
 from src.core.exceptions.base import AppException
 
 
-class ValidationException(AppException):
+class BusinessException(AppException):
+    """Base exception for all business rules violations."""
+
+    def __init__(self, message: str, status_code: int = 400):
+        super().__init__(message, status_code=status_code)
+
+
+class ValidationException(BusinessException):
     def __init__(self, message: str = "Validation failed"):
+        super().__init__(message, status_code=400)
+
+
+class CollectionCaseAlreadyExistsException(BusinessException):
+    def __init__(
+        self, message: str = "Collection case already exists for this invoice"
+    ):
+        super().__init__(message, status_code=409)
+
+
+class PromiseValidationException(BusinessException):
+    def __init__(self, message: str = "Promise to pay validation failed"):
+        super().__init__(message, status_code=400)
+
+
+class CollectionCaseNotFoundException(BusinessException):
+    def __init__(self, message: str = "Collection case not found"):
+        super().__init__(message, status_code=404)
+
+
+class ReminderGenerationException(BusinessException):
+    def __init__(self, message: str = "Failed to generate reminder"):
+        super().__init__(message, status_code=400)
+
+
+class EscalationException(BusinessException):
+    def __init__(self, message: str = "Escalation rules error"):
+        super().__init__(message, status_code=400)
+
+
+class AgingCalculationException(BusinessException):
+    def __init__(self, message: str = "Aging calculation failed"):
         super().__init__(message, status_code=400)
 
 

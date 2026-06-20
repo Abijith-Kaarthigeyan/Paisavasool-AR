@@ -8,6 +8,14 @@ from src.api.middleware.auth import auth_middleware
 from src.api.middleware.cors import setup_cors
 from src.api.middleware.logging import logging_middleware
 from src.api.middleware.request_id import request_id_middleware
+from src.api.rest.routes.analytics import router as analytics_router
+from src.api.rest.routes.collections import (
+    router as collections_router,
+)
+from src.api.rest.routes.collections import (
+    router_promises,
+    router_reminders,
+)
 from src.api.rest.routes.customers import router as customers_router
 from src.api.rest.routes.invoices import router as invoice_router
 from src.api.rest.routes.payment_review import router as payment_review_router
@@ -104,6 +112,10 @@ app.include_router(review_router, prefix="/api/v1")
 app.include_router(payment_upload_router, prefix="/api/v1")
 app.include_router(payment_review_router, prefix="/api/v1")
 app.include_router(customers_router, prefix="/api/v1")
+app.include_router(collections_router, prefix="/api/v1")
+app.include_router(router_promises, prefix="/api/v1")
+app.include_router(router_reminders, prefix="/api/v1")
+app.include_router(analytics_router, prefix="/api/v1")
 
 
 @app.get("/")
