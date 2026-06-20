@@ -224,19 +224,14 @@ class CollectionCaseRepository:
         return list(result.scalars().all())
 
     async def get_aging_summary(self) -> dict[str, float]:
-        """Calculate outstanding amount sum grouped by aging bucket."""
-        from src.data.models.postgres.invoice import Invoice
+        """Calculate outstanding amount sum grouped by aging bucket from the latest snapshots."""
+        from src.data.models.postgres.aging_snapshot import AgingSnapshot
 
-        # We sum outstanding_amount from invoices linked to active collection cases
-        query = (
-            select(CollectionCase.aging_bucket, func.sum(Invoice.outstanding_amount))
-            .join(Invoice, Invoice.id == CollectionCase.invoice_id)
-            .where(
-                CollectionCase.status != "CLOSED", CollectionCase.is_deleted.is_(False)
-            )
-            .group_by(CollectionCase.aging_bucket)
-        )
-        result = await self.db.execute(query)
+        # Find the latest snapshot date
+        latest_date_query = select(func.max(AgingSnapshot.snapshot_date))
+        latest_date_res = await self.db.execute(latest_date_query)
+        latest_date = latest_date_res.scalar()
+
         summary = {
             "CURRENT": 0.0,
             "0-30": 0.0,
@@ -244,9 +239,20 @@ class CollectionCaseRepository:
             "61-90": 0.0,
             "90_PLUS": 0.0,
         }
-        for bucket, amt in result.all():
-            if bucket in summary:
-                summary[bucket] = float(amt or 0.0)
+
+        if latest_date:
+            query = (
+                select(
+                    AgingSnapshot.aging_bucket,
+                    func.sum(AgingSnapshot.outstanding_amount),
+                )
+                .where(AgingSnapshot.snapshot_date == latest_date)
+                .group_by(AgingSnapshot.aging_bucket)
+            )
+            result = await self.db.execute(query)
+            for bucket, amt in result.all():
+                if bucket in summary:
+                    summary[bucket] = float(amt or 0.0)
         return summary
 
     async def get_analytics_metrics(self) -> dict[str, Any]:

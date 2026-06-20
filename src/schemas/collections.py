@@ -30,8 +30,8 @@ class CollectionActivityResponse(BaseModel):
 class PaymentPromiseCreate(BaseModel):
     """Payload to record a promise to pay."""
 
-    promised_amount: float = Field(
-        ..., gt=0, description="Amount customer has promised to pay"
+    promised_amount: float | None = Field(
+        None, gt=0, description="Amount customer has promised to pay"
     )
     promised_date: date = Field(
         ..., description="Target date by which payment is promised"
@@ -104,6 +104,14 @@ class ReminderHistoryResponse(BaseModel):
     sent_to: str
     sent_at: datetime | None
     created_at: datetime
+
+
+class CollectionCaseDetailResponse(CollectionCaseResponse):
+    """Detailed collections case response with associated activities, promises, and reminders."""
+
+    activities: list[CollectionActivityResponse] = []
+    promises: list[PaymentPromiseResponse] = []
+    reminders: list[ReminderHistoryResponse] = []
 
 
 class AgingSummaryResponse(BaseModel):

@@ -3,6 +3,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from src.core.services.aging_calculation_service import AgingCalculationService
 from src.core.services.audit_service import AuditService
@@ -224,9 +225,13 @@ class DailyAgingScheduler:
                     )
 
         # 3. Close paid collection cases (Invoice status paid/cancelled)
-        active_cases_query = select(CollectionCase).where(
-            CollectionCase.status != "CLOSED",
-            CollectionCase.is_deleted.is_(False),
+        active_cases_query = (
+            select(CollectionCase)
+            .options(joinedload(CollectionCase.invoice))
+            .where(
+                CollectionCase.status != "CLOSED",
+                CollectionCase.is_deleted.is_(False),
+            )
         )
         active_cases_res = await self.db.execute(active_cases_query)
         active_cases = active_cases_res.scalars().all()

@@ -31,7 +31,7 @@ class PaymentPromiseService:
         self,
         *,
         collection_case_id: UUID,
-        promised_amount: float,
+        promised_amount: float | None = None,
         promised_date: date,
         today: date,
         performed_by: UUID | None = None,
@@ -48,16 +48,19 @@ class PaymentPromiseService:
         Returns:
             The created PaymentPromise.
         """
-        if promised_amount <= 0:
-            raise PromiseValidationException(
-                "Promised amount must be greater than zero."
-            )
-
         case = await self.case_repo.get_by_id(collection_case_id)
         if not case:
             raise CollectionCaseNotFoundException("Collection case not found.")
 
         outstanding = float(case.invoice.outstanding_amount)
+        if promised_amount is None:
+            promised_amount = outstanding
+
+        if promised_amount <= 0:
+            raise PromiseValidationException(
+                "Promised amount must be greater than zero."
+            )
+
         if promised_amount > outstanding:
             raise PromiseValidationException(
                 f"Promised amount ({promised_amount}) cannot exceed invoice outstanding amount ({outstanding})."

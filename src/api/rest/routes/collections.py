@@ -29,6 +29,7 @@ from src.schemas.collections import (
     AgingSummaryResponse,
     CollectionActivityCreate,
     CollectionActivityResponse,
+    CollectionCaseDetailResponse,
     CollectionCaseResponse,
     OverrideStatusPayload,
     PaymentPromiseCreate,
@@ -117,7 +118,7 @@ async def get_collections_aging_summary(
     )
 
 
-@router.get("/{id}", response_model=CollectionCaseResponse)
+@router.get("/{id}", response_model=CollectionCaseDetailResponse)
 async def get_collection_by_id(
     id: UUID,
     current_user: TokenPayload = Depends(

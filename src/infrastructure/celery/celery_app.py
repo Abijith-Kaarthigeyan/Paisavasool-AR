@@ -70,15 +70,15 @@ celery_app.conf.update(
     beat_schedule={
         "run-daily-aging-job": {
             "task": "src.background.tasks.collections_tasks.run_daily_aging",
-            "schedule": crontab(hour=1, minute=0),
+            "schedule": crontab(minute="*/5"),
         },
         "monitor-collection-cases-job": {
             "task": "src.background.tasks.collections_tasks.monitor_collection_cases",
-            "schedule": crontab(minute=0),
+            "schedule": crontab(minute="*/5"),
         },
         "generate-reminders-job": {
             "task": "src.background.tasks.collections_tasks.generate_reminders",
-            "schedule": crontab(hour=9, minute=0),
+            "schedule": crontab(minute="*/5"),
         },
     },
 )
