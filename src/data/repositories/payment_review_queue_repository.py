@@ -2,7 +2,9 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
+from src.data.models.postgres.payment import Payment
 from src.data.models.postgres.payment_review_queue import PaymentReviewQueue
 
 
@@ -27,7 +29,11 @@ class PaymentReviewQueueRepository:
             The PaymentReviewQueue item or None if not found/deleted.
         """
         result = await self.db.execute(
-            select(PaymentReviewQueue).where(
+            select(PaymentReviewQueue)
+            .options(
+                joinedload(PaymentReviewQueue.payment).joinedload(Payment.customer)
+            )
+            .where(
                 PaymentReviewQueue.id == review_id,
                 PaymentReviewQueue.is_deleted.is_(False),
             )
@@ -72,6 +78,9 @@ class PaymentReviewQueueRepository:
         """
         result = await self.db.execute(
             select(PaymentReviewQueue)
+            .options(
+                joinedload(PaymentReviewQueue.payment).joinedload(Payment.customer)
+            )
             .where(
                 PaymentReviewQueue.status == "PENDING",
                 PaymentReviewQueue.is_deleted.is_(False),
@@ -94,6 +103,9 @@ class PaymentReviewQueueRepository:
         """
         result = await self.db.execute(
             select(PaymentReviewQueue)
+            .options(
+                joinedload(PaymentReviewQueue.payment).joinedload(Payment.customer)
+            )
             .where(PaymentReviewQueue.is_deleted.is_(False))
             .order_by(PaymentReviewQueue.created_at.desc())
             .limit(limit)

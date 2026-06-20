@@ -2,6 +2,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from src.data.models.postgres.invoice import Invoice
 from src.data.models.postgres.invoice_extraction_result import InvoiceExtractionResult
@@ -15,9 +16,11 @@ class BatchRepository:
 
     async def get_by_id(self, batch_id: UUID) -> InvoiceUploadBatch | None:
         result = await self.db.execute(
-            select(InvoiceUploadBatch).where(InvoiceUploadBatch.id == batch_id)
+            select(InvoiceUploadBatch)
+            .options(joinedload(InvoiceUploadBatch.files))
+            .where(InvoiceUploadBatch.id == batch_id)
         )
-        return result.scalar_one_or_none()
+        return result.unique().scalar_one_or_none()
 
     async def create_batch(
         self,

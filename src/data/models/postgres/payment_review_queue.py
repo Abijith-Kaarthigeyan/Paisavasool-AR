@@ -50,3 +50,23 @@ class PaymentReviewQueue(Base):
 
     # Relationships
     payment = relationship("Payment", back_populates="reviews")
+
+    @property
+    def suggested_customer_id(self) -> UUID | None:
+        return self.payment.customer_id if self.payment else None
+
+    @property
+    def suggested_customer_name(self) -> str | None:
+        return (
+            self.payment.customer.customer_name
+            if self.payment and self.payment.customer
+            else None
+        )
+
+    @property
+    def suggested_customer_code(self) -> str | None:
+        return (
+            self.payment.customer.customer_code
+            if self.payment and self.payment.customer
+            else None
+        )

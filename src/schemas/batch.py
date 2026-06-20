@@ -10,6 +10,18 @@ BatchStatus = Literal[
 FileStatus = Literal["UPLOADED", "EXTRACTED", "FAILED", "IMPORTED"]
 
 
+class BatchFileResponse(BaseModel):
+    id: UUID
+    batch_id: UUID
+    file_name: str
+    status: FileStatus
+    error_message: str | None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
 class BatchResponse(BaseModel):
     id: UUID
     file_name: str
@@ -21,18 +33,7 @@ class BatchResponse(BaseModel):
     uploaded_by: UUID
     uploaded_at: datetime
     completed_at: datetime | None
-
-    class Config:
-        from_attributes = True
-
-
-class BatchFileResponse(BaseModel):
-    id: UUID
-    batch_id: UUID
-    file_name: str
-    status: FileStatus
-    error_message: str | None
-    created_at: datetime
+    files: list[BatchFileResponse] = []
 
     class Config:
         from_attributes = True

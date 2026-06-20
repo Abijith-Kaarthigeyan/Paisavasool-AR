@@ -31,6 +31,7 @@ router = APIRouter(prefix="/customers", tags=["Customer Management"])
 async def list_customers(
     limit: int = Query(100, ge=1, le=1000, description="Limit of results returned"),
     offset: int = Query(0, ge=0, description="Offset for pagination"),
+    customer_code: str | None = Query(None, description="Filter by customer code"),
     current_user: TokenPayload = Depends(
         require_roles(
             [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
@@ -40,6 +41,11 @@ async def list_customers(
     customer_repo: CustomerRepository = Depends(get_customer_repository),
 ):
     """Retrieves a list of all active customers."""
+    if customer_code:
+        customer = await customer_repo.get_by_code(customer_code)
+        if not customer:
+            return []
+        return [CustomerResponse.model_validate(customer)]
     customers = await customer_repo.list_all(limit=limit, offset=offset)
     return [CustomerResponse.model_validate(cust) for cust in customers]
 

@@ -1,0 +1,5 @@
+Extract customer payment transaction details from the raw payment receipt text below.
+Identify customer name, payment amount, any invoice numbers referenced, and split allocations if explicitly provided.
+
+Raw text:
+{raw_text}

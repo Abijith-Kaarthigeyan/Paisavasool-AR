@@ -145,8 +145,16 @@ class BatchService:
                             await fail_batch_repo.update_batch(b)
 
                         # Update file status
+                        import json
+
+                        error_payload = {
+                            "reason": str(e),
+                            "raw_text": "",
+                        }
                         await fail_batch_repo.update_batch_file_status(
-                            file_id=file_id, status="FAILED", error_message=str(e)
+                            file_id=file_id,
+                            status="FAILED",
+                            error_message=json.dumps(error_payload),
                         )
 
                         # Create review item

@@ -5,6 +5,7 @@ from src.core.services.audit_service import AuditService
 from src.core.services.settlement_service import SettlementService
 from src.data.models.postgres.payment_review_queue import PaymentReviewQueue
 from src.data.models.postgres.review_queue import ReviewQueue
+from src.data.repositories.customer_repository import CustomerRepository
 from src.data.repositories.payment_repository import PaymentRepository
 from src.data.repositories.payment_review_queue_repository import (
     PaymentReviewQueueRepository,
@@ -55,6 +56,7 @@ class PaymentReviewService:
         payment_upload_repository: PaymentUploadRepository,
         settlement_service: SettlementService,
         audit_service: AuditService,
+        customer_repository: CustomerRepository | None = None,
     ):
         """Initializes the payment review service.
 
@@ -64,12 +66,14 @@ class PaymentReviewService:
             payment_upload_repository: Repository for payment uploads.
             settlement_service: Service for settlement logic.
             audit_service: Audit logging service.
+            customer_repository: Optional Repository for customers.
         """
         self.payment_review_repository = payment_review_repository
         self.payment_repository = payment_repository
         self.payment_upload_repository = payment_upload_repository
         self.settlement_service = settlement_service
         self.audit_service = audit_service
+        self.customer_repository = customer_repository
 
     async def create_review_item(
         self,
@@ -109,8 +113,75 @@ class PaymentReviewService:
     async def list_all_reviews(
         self, limit: int = 100, offset: int = 0
     ) -> list[PaymentReviewQueue]:
-        """Lists all payment review items."""
-        return await self.payment_review_repository.list_all(limit=limit, offset=offset)
+        """Lists all payment review items with top 5 customer match suggestions."""
+        reviews = await self.payment_review_repository.list_all(
+            limit=limit, offset=offset
+        )
+        if self.customer_repository:
+            # Query all active customers to rank using fuzzy logic
+            customers = await self.customer_repository.list_all(limit=1000)
+            from rapidfuzz import fuzz
+
+            from src.core.services.normalization_service import NormalizationService
+
+            # Pre-normalize customer candidates for efficiency
+            candidate_list = []
+            for cust in customers:
+                norm_name = NormalizationService.normalize_customer_name(
+                    cust.customer_name
+                )
+                norm_aliases = (
+                    [
+                        NormalizationService.normalize_customer_name(alias.alias_name)
+                        for alias in cust.aliases
+                    ]
+                    if cust.aliases
+                    else []
+                )
+                candidate_list.append(
+                    {
+                        "customer": cust,
+                        "norm_name": norm_name,
+                        "norm_aliases": norm_aliases,
+                    }
+                )
+
+            for r in reviews:
+                if not r.payment:
+                    r.suggested_candidates = []
+                    continue
+
+                ext_name = r.payment.customer_name_original
+                norm_ext = NormalizationService.normalize_customer_name(ext_name)
+
+                scores = []
+                for cand in candidate_list:
+                    score = float(fuzz.token_set_ratio(norm_ext, cand["norm_name"]))
+                    for norm_alias in cand["norm_aliases"]:
+                        alias_score = float(fuzz.token_set_ratio(norm_ext, norm_alias))
+                        if alias_score > score:
+                            score = alias_score
+                    scores.append((cand["customer"], score))
+
+                # Sort by similarity score descending, and stabilize by customer code
+                scores.sort(key=lambda x: (-x[1], x[0].customer_code or ""))
+
+                # Select top 5 match candidates
+                top_5 = scores[:5]
+
+                r.suggested_candidates = [
+                    {
+                        "customer_id": cust.id,
+                        "customer_name": cust.customer_name,
+                        "customer_code": cust.customer_code,
+                        "confidence": score,
+                    }
+                    for cust, score in top_5
+                ]
+        else:
+            for r in reviews:
+                r.suggested_candidates = []
+        return reviews
 
     async def approve_payment_review(
         self,

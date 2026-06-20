@@ -526,3 +526,35 @@ async def test_api_payment_review_workflow(
         # Verify payment status in database is now SETTLED
         updated_payment = await payment_repo.get_by_id(payment.id)
         assert updated_payment.status == "SETTLED"
+
+
+async def test_api_customers_filter_by_code(
+    mock_jwt_auth, db_session: AsyncSession, seed_data
+):
+    """Integration test: queries customers with customer_code filter."""
+    customer = seed_data["customer"]
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        headers = {"Authorization": "Bearer dummy_token"}
+
+        # 1. GET /api/v1/customers?customer_code=CUST-000999
+        resp1 = await client.get(
+            f"/api/v1/customers?customer_code={customer.customer_code}",
+            headers=headers,
+        )
+        assert resp1.status_code == 200
+        items1 = resp1.json()
+        assert len(items1) == 1
+        assert items1[0]["id"] == str(customer.id)
+        assert items1[0]["customer_code"] == customer.customer_code
+
+        # 2. GET /api/v1/customers?customer_code=CUST-INVALID
+        resp2 = await client.get(
+            "/api/v1/customers?customer_code=CUST-INVALID",
+            headers=headers,
+        )
+        assert resp2.status_code == 200
+        items2 = resp2.json()
+        assert len(items2) == 0

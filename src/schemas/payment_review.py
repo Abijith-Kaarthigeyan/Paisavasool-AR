@@ -18,6 +18,15 @@ class PaymentReviewApproveRequest(BaseModel):
     explicit_allocations: list[AllocationInput] | None = None
 
 
+class CustomerSuggestion(BaseModel):
+    """Fuzzy matched customer suggestion with confidence score."""
+
+    customer_id: UUID
+    customer_name: str
+    customer_code: str
+    confidence: float
+
+
 class PaymentReviewResponse(BaseModel):
     """Response schema for a payment review item."""
 
@@ -30,6 +39,10 @@ class PaymentReviewResponse(BaseModel):
     status: str
     assigned_to: UUID | None
     created_at: datetime
+    suggested_customer_id: UUID | None = None
+    suggested_customer_name: str | None = None
+    suggested_customer_code: str | None = None
+    suggested_candidates: list[CustomerSuggestion] = []
 
 
 class PaymentResponse(BaseModel):

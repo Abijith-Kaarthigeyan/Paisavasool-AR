@@ -104,12 +104,15 @@ def get_payment_review_service(
         audit_service=audit_service,
     )
 
+    customer_repo = CustomerRepository(db)
+
     return PaymentReviewService(
         payment_review_repository=payment_review_repo,
         payment_repository=payment_repo,
         payment_upload_repository=payment_upload_repo,
         settlement_service=settlement_service,
         audit_service=audit_service,
+        customer_repository=customer_repo,
     )
 
 

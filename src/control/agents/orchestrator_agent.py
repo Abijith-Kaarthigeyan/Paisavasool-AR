@@ -1,3 +1,4 @@
+import pathlib
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
@@ -21,6 +22,14 @@ from src.core.services.settlement_service import SettlementService
 from src.core.services.validation_service import ValidationService
 from src.data.repositories.payment_upload_repository import PaymentUploadRepository
 from src.observability.logging.logger import logger
+
+PROMPTS_DIR = pathlib.Path(__file__).parent / "prompts"
+
+
+def load_prompt(filename: str) -> str:
+    """Loads a prompt template from the prompts subdirectory."""
+    with open(PROMPTS_DIR / filename, encoding="utf-8") as f:
+        return f.read()
 
 
 class PaymentMatchingState(BaseModel):
@@ -182,13 +191,10 @@ class PaymentMatchingWorkflow:
         logger.info(
             "Executing Orchestrator Node for upload: %s", state.payment_upload_id
         )
-        prompt = (
-            "Extract customer payment transaction details from the raw payment receipt text below.\n"
-            "Identify customer name, payment amount, any invoice numbers referenced, "
-            "and split allocations if explicitly provided.\n\n"
-            f"Raw text:\n{state.raw_text}"
-        )
+        prompt_template = load_prompt("orchestrator_prompt.txt")
+        prompt = prompt_template.format(raw_text=state.raw_text)
         try:
+            logger.info("Attempting primary LLM extraction with Gemini")
             extraction: ExtractionOutput = await self.llm.ainvoke(prompt)
             logger.info("Orchestrator extraction output: %s", extraction)
             return {
@@ -199,7 +205,49 @@ class PaymentMatchingWorkflow:
                 "allocations": extraction.allocations,
             }
         except Exception as e:
-            logger.error("LLM Extraction failed: %s", str(e))
+            logger.warning(
+                "Primary LLM Extraction failed, trying OpenRouter fallback: %s", str(e)
+            )
+            try:
+                from langchain_openai import ChatOpenAI
+
+                openrouter_key = settings.OPENROUTER_API_KEY
+                if (
+                    openrouter_key
+                    and not openrouter_key.startswith("mock-")
+                    and openrouter_key.strip() != ""
+                ):
+                    fallback_model = "google/gemini-2.5-flash"
+                    logger.info(
+                        "Attempting OpenRouter fallback extraction with model: %s",
+                        fallback_model,
+                    )
+                    fallback_llm = ChatOpenAI(
+                        openai_api_base="https://openrouter.ai/api/v1",
+                        openai_api_key=openrouter_key.strip(),
+                        model=fallback_model,
+                        temperature=0.0,
+                    ).with_structured_output(ExtractionOutput)
+
+                    extraction = await fallback_llm.ainvoke(prompt)
+                    logger.info(
+                        "OpenRouter fallback extraction succeeded: %s", extraction
+                    )
+                    return {
+                        "case_type": extraction.case_type,
+                        "customer_name": extraction.customer_name,
+                        "payment_amount": Decimal(str(extraction.payment_amount)),
+                        "invoice_ids": extraction.invoice_ids,
+                        "allocations": extraction.allocations,
+                    }
+                else:
+                    logger.warning(
+                        "OpenRouter API key is not configured or is a mock key. Fallback skipped."
+                    )
+            except Exception as ex:
+                logger.error("OpenRouter fallback LLM Extraction failed: %s", str(ex))
+
+            logger.error("All LLM Extraction options failed.")
             return {
                 "payment_status": "FAILED",
                 "error_message": f"LLM Extraction failed: {str(e)}",
@@ -399,6 +447,8 @@ class PaymentMatchingWorkflow:
         )
         if payment:
             payment.status = "REVIEW_REQUIRED"
+            if state.matched_customer_id:
+                payment.customer_id = state.matched_customer_id
             await self.payment_creation_service.payment_repository.update_payment(
                 payment
             )

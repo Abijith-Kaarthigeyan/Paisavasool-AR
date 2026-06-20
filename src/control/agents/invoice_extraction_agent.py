@@ -1,4 +1,5 @@
 import contextlib
+import pathlib
 from typing import Any, Literal
 from uuid import UUID
 
@@ -49,30 +50,16 @@ class InvoiceUploadState(BaseModel):
     batch_status: str = "PROCESSING"
 
 
-EXTRACTION_PROMPT = """You are an expert financial invoice extraction AI.
-Extract structured fields from the raw text of the invoice provided below.
+PROMPTS_DIR = pathlib.Path(__file__).parent / "prompts"
 
-Invoice Text:
-{invoice_text}
 
-Guidelines:
-1. **Invoice Number**: Extract the exact raw invoice number (e.g., "7821"). Do NOT prepend labels, "INV-", "INV-NUMBER", or any extra words.
-2. **Customer Name**: Correctly identify the buyer/customer (the entity being billed, e.g., "Infosys Limited"). Do NOT extract the invoice issuer/vendor/supplier (e.g., "TECHSUPPLY SOLUTIONS PRIVATE LIMITED") as the customer name. Do NOT extract section headers like "Details" or "Customer Details".
-3. **Dates**: Extract dates and format them strictly as YYYY-MM-DD (e.g., "10-Jun-2026" becomes "2026-06-10", "10-Jul-2026" becomes "2026-07-10").
-4. **Currency**: Extract standard 3-letter currency code (e.g., "INR", "USD"). If India-specific details like GST are present, default to "INR".
-5. **Amounts**: Cleanly extract numeric values as floats. Ignore currency symbols or common OCR/transcription noise (e.g., a leading "n" representing "₹", so "n92,000" becomes 92000.0, "n1,102,120" becomes 1102120.0).
-6. **Line Items**: For each product/service in the table/list:
-   - Extract "description" (e.g., "Dell Latitude 7450 Laptop").
-   - Extract "quantity" (float, e.g., 8.0).
-   - Extract "unit_price" (float, e.g., 92000.0).
-   - Extract "amount" (float, e.g., 736000.0).
-   - Do NOT treat contact lines, emails, or phone numbers as line items.
-7. **Mathematical Integrity**: Verify that:
-   - Item amount = quantity * unit_price
-   - Sum of all item amounts = subtotal_amount
-   - subtotal_amount + tax_amount = total_amount
-   If they differ slightly, use the values that maintain this mathematical balance.
-"""
+def load_prompt(filename: str) -> str:
+    """Loads a prompt template from the prompts subdirectory."""
+    with open(PROMPTS_DIR / filename, encoding="utf-8") as f:
+        return f.read()
+
+
+EXTRACTION_PROMPT = load_prompt("invoice_extraction_prompt.txt")
 
 
 def get_fallback_extraction(text: str) -> dict[str, Any]:
@@ -655,8 +642,16 @@ async def batch_update_node(
 
     if state.review_required:
         batch.failed_count += 1
+        import json
+
+        error_payload = {
+            "reason": state.review_reason or "VALIDATION_FAILED",
+            "raw_text": state.raw_text or "",
+        }
         await batch_repo.update_batch_file_status(
-            file_id=file_id, status="FAILED", error_message=state.review_reason
+            file_id=file_id,
+            status="FAILED",
+            error_message=json.dumps(error_payload),
         )
     else:
         batch.success_count += 1
