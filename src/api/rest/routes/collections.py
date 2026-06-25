@@ -8,6 +8,7 @@ from src.api.rest.collections_dependencies import (
     get_collection_activity_service,
     get_collection_case_repository,
     get_collection_case_service,
+    get_dispute_integration_service,
     get_escalation_service,
     get_payment_promise_repository,
     get_payment_promise_service,
@@ -17,6 +18,7 @@ from src.core.exceptions.business_exceptions import ForbiddenException
 from src.core.security.dependencies import require_roles
 from src.core.services.collection_activity_service import CollectionActivityService
 from src.core.services.collection_case_service import CollectionCaseService
+from src.core.services.dispute_integration import DisputeIntegrationService
 from src.core.services.escalation_service import EscalationService
 from src.core.services.payment_promise_service import PaymentPromiseService
 from src.data.repositories.collection_case_repository import CollectionCaseRepository
@@ -250,6 +252,38 @@ async def override_collection_status(
 ):
     """Override collection case status manually (Managers only)."""
     return await case_service.override_status(id, payload.new_status, current_user.sub)
+
+
+@router.post("/invoices/{invoice_id}/dispute", response_model=CollectionCaseResponse)
+async def flag_dispute_endpoint(
+    invoice_id: UUID,
+    current_user: TokenPayload = Depends(
+        require_roles(
+            [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
+        )
+    ),
+    dispute_service: DisputeIntegrationService = Depends(
+        get_dispute_integration_service
+    ),
+):
+    """Flags an invoice as disputed, pausing collections activity."""
+    return await dispute_service.flag_dispute(invoice_id, datetime.now())
+
+
+@router.post("/invoices/{invoice_id}/resolve", response_model=CollectionCaseResponse)
+async def resolve_dispute_endpoint(
+    invoice_id: UUID,
+    current_user: TokenPayload = Depends(
+        require_roles(
+            [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
+        )
+    ),
+    dispute_service: DisputeIntegrationService = Depends(
+        get_dispute_integration_service
+    ),
+):
+    """Resolves a dispute on an invoice, resuming collections activity."""
+    return await dispute_service.resolve_dispute(invoice_id, datetime.now())
 
 
 # Promises & Reminders routes (not nested directly under collections id)

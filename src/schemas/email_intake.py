@@ -1,0 +1,74 @@
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+
+class EmailAttachmentDTO(BaseModel):
+    """Schema representing an email attachment payload sent to the Dispute Service."""
+
+    filename: str = Field(..., description="The name of the file.")
+    mime_type: str = Field(..., description="The MIME type of the file.")
+    storage_path: str = Field(
+        ..., description="The S3 or local storage path of the file."
+    )
+
+
+class EmailIntakeDTO(BaseModel):
+    """Schema representing the customer email communication sent to the Dispute Service."""
+
+    customer_email: EmailStr = Field(..., description="The sender's email address.")
+    email_subject: str | None = Field(None, description="The subject of the email.")
+    email_body: str | None = Field(
+        None, description="The plain text body of the email."
+    )
+    message_id: str | None = Field(None, description="Unique message ID of the email.")
+    references: str | None = Field(
+        None, description="In-reply-to or message references header."
+    )
+    raw_content: str | None = Field(
+        None, description="Normalized email and attachment text."
+    )
+    received_at: str | None = Field(
+        None, description="RFC3339 formatted timestamp when the email was received."
+    )
+    attachments: list[EmailAttachmentDTO] = Field(
+        default_factory=list, description="Associated email attachments."
+    )
+
+
+class EmailIntakeResponseSchema(BaseModel):
+    """Schema representing the structured classification response from the LLM agent."""
+
+    document_type: Literal["PAYMENT", "DISPUTE", "OTHER"] = Field(
+        ..., description="Classified document/email category."
+    )
+    confidence: float = Field(
+        ..., description="Confidence score between 0.0 and 100.0."
+    )
+    reasoning: list[str] = Field(
+        ..., description="List of reasoning bullet points explaining the decision."
+    )
+
+
+class EmailIntakeDetailsResponse(BaseModel):
+    """Schema for returning EmailIntake record details to client/frontend."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    message_id: str
+    customer_email: EmailStr
+    email_subject: str | None
+    email_body: str | None
+    raw_content: str | None
+    classification: str | None
+    confidence: float | None
+    reasoning: list[str] | None
+    routing_status: str
+    dispute_case_id: UUID | None
+    payment_upload_id: UUID | None
+    error_message: str | None
+    created_at: datetime
+    updated_at: datetime

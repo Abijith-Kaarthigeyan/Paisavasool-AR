@@ -17,6 +17,7 @@ from src.api.rest.routes.collections import (
     router_reminders,
 )
 from src.api.rest.routes.customers import router as customers_router
+from src.api.rest.routes.email_intake_routes import router as email_intake_router
 from src.api.rest.routes.invoices import router as invoice_router
 from src.api.rest.routes.payment_review import router as payment_review_router
 from src.api.rest.routes.payment_upload import router as payment_upload_router
@@ -41,15 +42,22 @@ async def email_polling_loop() -> None:
     while True:
         try:
             from src.core.services.audit_service import AuditService
-            from src.core.services.email_reader_service import EmailReaderService
+            from src.core.services.email_classification_agent import (
+                EmailIntakeClassificationAgent,
+            )
+            from src.core.services.email_intake_service import EmailIntakeService
             from src.core.services.payment_matching_trigger_service import (
                 PaymentMatchingTriggerService,
             )
             from src.core.services.payment_upload_service import PaymentUploadService
+            from src.core.services.routing_service import RoutingService
             from src.data.clients.postgres_client import AsyncSessionLocal
             from src.data.repositories.audit_repository import AuditRepository
             from src.data.repositories.payment_upload_repository import (
                 PaymentUploadRepository,
+            )
+            from src.handlers.http_clients.dispute_service.dispute_service_client import (
+                DisputeServiceClient,
             )
 
             async with AsyncSessionLocal() as db:
@@ -61,9 +69,16 @@ async def email_polling_loop() -> None:
                     matching_trigger_service=trigger_service,
                     audit_service=audit_service,
                 )
-                reader = EmailReaderService(
+                agent = EmailIntakeClassificationAgent()
+                client = DisputeServiceClient()
+                routing = RoutingService(
                     payment_upload_service=upload_service,
-                    settings=settings,
+                    dispute_service_client=client,
+                    audit_service=audit_service,
+                )
+                reader = EmailIntakeService(
+                    classification_agent=agent,
+                    routing_service=routing,
                 )
 
             await reader.process_unread_emails()
@@ -107,6 +122,7 @@ app.add_exception_handler(Exception, global_exception_handler)
 
 # Include API routes
 app.include_router(upload_router, prefix="/api/v1")
+app.include_router(email_intake_router, prefix="/api/v1")
 app.include_router(invoice_router, prefix="/api/v1")
 app.include_router(review_router, prefix="/api/v1")
 app.include_router(payment_upload_router, prefix="/api/v1")

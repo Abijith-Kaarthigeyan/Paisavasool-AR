@@ -14,6 +14,7 @@ celery_app = Celery(
     include=[
         "src.background.tasks.payment_matching_tasks",
         "src.background.tasks.collections_tasks",
+        "src.background.tasks.email_tasks",
     ],
 )
 
@@ -52,6 +53,7 @@ celery_app.conf.update(
         Queue("payment_matching"),
         Queue("aging_queue"),
         Queue("notification_queue"),
+        Queue("email_intake"),
     ],
     task_routes={
         "src.background.tasks.payment_matching_tasks.process_payment_matching_task": {
@@ -65,6 +67,9 @@ celery_app.conf.update(
         },
         "src.background.tasks.collections_tasks.generate_reminders": {
             "queue": "notification_queue"
+        },
+        "src.background.tasks.email_tasks.retry_dispute_case_creation_task": {
+            "queue": "email_intake"
         },
     },
     beat_schedule={

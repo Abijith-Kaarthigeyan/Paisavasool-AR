@@ -9,7 +9,7 @@ SCOPES = [
 
 
 def main() -> None:
-    client_secrets_file = "client_secret_339784682977-2mohqo8g1ogm6g2g7tlcf4ff6nottpuu.apps.googleusercontent.com.json"
+    client_secrets_file = "client_secret_359008024427-nc5a38t8c9u0thrhsnoshnl49pskpi3j.apps.googleusercontent.com.json"
     print(f"Loading client secrets from: {client_secrets_file}")
 
     # Initialize the OAuth flow

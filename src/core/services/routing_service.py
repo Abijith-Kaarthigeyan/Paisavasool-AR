@@ -1,0 +1,173 @@
+from datetime import UTC, datetime
+from uuid import UUID
+
+from src.core.services.audit_service import AuditService
+from src.core.services.payment_upload_service import PaymentUploadService
+from src.data.models.postgres.email_intake import EmailIntake
+from src.handlers.http_clients.dispute_service.dispute_service_client import (
+    DisputeServiceClient,
+)
+from src.observability.logging.logger import logger
+from src.observability.metrics import metrics_manager
+from src.schemas.email_intake import EmailIntakeDTO
+
+SYSTEM_USER_ID = UUID("00000000-0000-0000-0000-000000000000")
+
+
+class RoutingService:
+    """Service responsible for conditionally routing classified emails to downstream workflows."""
+
+    def __init__(
+        self,
+        payment_upload_service: PaymentUploadService,
+        dispute_service_client: DisputeServiceClient,
+        audit_service: AuditService,
+    ) -> None:
+        """Initializes the routing service.
+
+        Args:
+            payment_upload_service: AR payment upload processing workflow.
+            dispute_service_client: Dispute service REST client.
+            audit_service: Event auditing system.
+        """
+        self.payment_upload_service = payment_upload_service
+        self.dispute_service_client = dispute_service_client
+        self.audit_service = audit_service
+
+    async def route_email(self, intake: EmailIntake) -> None:
+        """Routes a classified email intake based on its category and confidence.
+
+        Args:
+            intake: The persistent EmailIntake database model.
+        """
+        classification = intake.classification
+        confidence = intake.confidence or 0.0
+
+        logger.info(
+            "Routing email: id=%s, message_id=%s, classification=%s, confidence=%s",
+            intake.id,
+            intake.message_id,
+            classification,
+            confidence,
+        )
+
+        # Rule 1: Confidence < 80 always goes to Manual Review Queue
+        if confidence < 80.0:
+            logger.info(
+                "Email confidence %s < 80. Routing to Manual Review.", confidence
+            )
+            intake.routing_status = "MANUAL_REVIEW"
+            metrics_manager.increment("manual_review_queue_total")
+            metrics_manager.increment("low_confidence_classifications_total")
+            await self.audit_service.log_event(
+                action="EMAIL_LOW_CONFIDENCE",
+                entity_type="EmailIntake",
+                entity_id=intake.id,
+                user_id=SYSTEM_USER_ID,
+                metadata={
+                    "classification": classification,
+                    "confidence": confidence,
+                    "reason": "CONFIDENCE_BELOW_THRESHOLD",
+                },
+            )
+            return
+
+        # Rule 2: ROUTING BY CLASSIFICATION CATEGORY
+        if classification == "PAYMENT":
+            metrics_manager.increment("payment_emails_total")
+            try:
+                # 1. Trigger Payment Upload workflow
+                file_name = f"EMAIL_{intake.message_id}"
+                upload_record = await self.payment_upload_service.create_upload(
+                    raw_text=intake.raw_content or intake.email_body or "",
+                    file_name=file_name,
+                    uploaded_by=SYSTEM_USER_ID,
+                )
+                intake.payment_upload_id = upload_record.id
+                intake.routing_status = (
+                    "LOW_CONFIDENCE_ROUTED" if confidence < 90.0 else "AUTO_ROUTED"
+                )
+
+                # 2. Check if low confidence audit entry needed
+                if confidence >= 80.0 and confidence < 90.0:
+                    metrics_manager.increment("low_confidence_classifications_total")
+                    await self.audit_service.log_event(
+                        action="PAYMENT_LOW_CONFIDENCE",
+                        entity_type="EmailIntake",
+                        entity_id=intake.id,
+                        user_id=SYSTEM_USER_ID,
+                        metadata={"confidence": confidence},
+                    )
+
+                logger.info(
+                    "Successfully routed PAYMENT email to Payment Upload ID: %s",
+                    upload_record.id,
+                )
+            except Exception as e:
+                logger.error("Failed to process routed payment workflow: %s", str(e))
+                intake.routing_status = "FAILED"
+                intake.error_message = f"Payment routing failed: {str(e)}"
+                metrics_manager.increment("classification_failures_total")
+                raise e
+
+        elif classification == "DISPUTE":
+            await self._route_dispute_email(intake, confidence)
+
+        else:  # OTHER
+            metrics_manager.increment("other_emails_total")
+            intake.routing_status = "MANUAL_REVIEW"
+            metrics_manager.increment("manual_review_queue_total")
+            logger.info("Email classified as OTHER. Routed to Manual Review Queue.")
+            await self.audit_service.log_event(
+                action="EMAIL_ROUTED_TO_OTHER_REVIEW",
+                entity_type="EmailIntake",
+                entity_id=intake.id,
+                user_id=SYSTEM_USER_ID,
+                metadata={"confidence": confidence},
+            )
+
+    async def _route_dispute_email(
+        self, intake: EmailIntake, confidence: float
+    ) -> None:
+        """Routes a dispute-classified email to the Dispute Service."""
+        metrics_manager.increment("dispute_emails_total")
+        try:
+            dto = EmailIntakeDTO(
+                customer_email=intake.customer_email,
+                email_subject=intake.email_subject,
+                email_body=intake.email_body,
+                message_id=intake.message_id,
+                raw_content=intake.raw_content,
+                received_at=datetime.now(UTC).isoformat(),
+                attachments=[],
+            )
+
+            resp = await self.dispute_service_client.create_case(dto)
+            case_id_str = resp.get("case_id")
+            if case_id_str:
+                intake.dispute_case_id = UUID(case_id_str)
+
+            intake.routing_status = (
+                "LOW_CONFIDENCE_ROUTED" if confidence < 90.0 else "AUTO_ROUTED"
+            )
+
+            if confidence >= 80.0 and confidence < 90.0:
+                metrics_manager.increment("low_confidence_classifications_total")
+                await self.audit_service.log_event(
+                    action="DISPUTE_LOW_CONFIDENCE",
+                    entity_type="EmailIntake",
+                    entity_id=intake.id,
+                    user_id=SYSTEM_USER_ID,
+                    metadata={"confidence": confidence},
+                )
+
+            logger.info(
+                "Successfully routed DISPUTE email to Dispute Service Case ID: %s",
+                case_id_str,
+            )
+        except Exception as e:
+            logger.error("Failed to route dispute case: %s", str(e))
+            intake.routing_status = "FAILED"
+            intake.error_message = f"Dispute routing failed: {str(e)}"
+            metrics_manager.increment("classification_failures_total")
+            raise e

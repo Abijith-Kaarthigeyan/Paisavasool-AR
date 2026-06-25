@@ -5,6 +5,7 @@ from typing import Literal
 from uuid import UUID
 
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_openai import ChatOpenAI
 from langgraph.graph import END, StateGraph
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -39,6 +40,7 @@ class PaymentMatchingState(BaseModel):
 
     payment_upload_id: UUID
     payment_id: UUID | None = None
+    payment_reference: str | None = None
     raw_text: str
     case_type: str | None = None
     customer_name: str | None = None
@@ -68,6 +70,10 @@ class ExtractionOutput(BaseModel):
     )
     payment_amount: float = Field(
         description="Total payment transaction amount. Must be greater than 0."
+    )
+    payment_reference: str | None = Field(
+        default=None,
+        description="Any transaction ID, reference number, check number, receipt number or payment reference mentioned in the payment document.",
     )
     invoice_ids: list[str] = Field(
         default=[],
@@ -107,13 +113,6 @@ class PaymentMatchingWorkflow:
         self.auto_approval_service = auto_approval_service
         self.review_service = review_service
         self.settlement_service = settlement_service
-
-        # Set up Gemini model for orchestrator LLM node
-        self.llm = ChatGoogleGenerativeAI(
-            model=settings.GEMINI_MODEL_NAME,
-            google_api_key=settings.GEMINI_API_KEY,
-            temperature=0.0,
-        ).with_structured_output(ExtractionOutput)
 
         # Build Graph
         self.graph = self._build_graph()
@@ -186,6 +185,69 @@ class PaymentMatchingWorkflow:
 
     # --- Node Implementations ---
 
+    async def _invoke_extraction_llm(self, prompt: str) -> ExtractionOutput:
+        """Tries OpenRouter models first, then falls back to direct Gemini."""
+        openrouter_key = settings.OPENROUTER_API_KEY
+        direct_gemini_key = settings.GEMINI_API_KEY
+
+        if (
+            openrouter_key
+            and not openrouter_key.startswith("mock-")
+            and openrouter_key.strip() != ""
+        ):
+            models_to_try = [
+                "google/gemini-2.5-flash",
+                "deepseek/deepseek-chat",
+                "qwen/qwen-2.5-72b-instruct",
+            ]
+            for model in models_to_try:
+                try:
+                    logger.info(
+                        "Attempting payment extraction with OpenRouter model: %s",
+                        model,
+                    )
+                    llm = ChatOpenAI(
+                        openai_api_base="https://openrouter.ai/api/v1",
+                        openai_api_key=openrouter_key.strip(),
+                        model=model,
+                        temperature=0.0,
+                    ).with_structured_output(ExtractionOutput)
+                    extraction = await llm.ainvoke(prompt)
+                    logger.info(
+                        "OpenRouter payment extraction succeeded with model: %s",
+                        model,
+                    )
+                    return extraction
+                except Exception as e:
+                    logger.warning(
+                        "OpenRouter payment extraction failed with model %s: %s",
+                        model,
+                        str(e),
+                    )
+
+        if (
+            direct_gemini_key
+            and not direct_gemini_key.startswith("mock-")
+            and direct_gemini_key.strip() != ""
+        ):
+            try:
+                logger.info(
+                    "Attempting direct Gemini API fallback for payment extraction with model: %s",
+                    settings.GEMINI_MODEL_NAME,
+                )
+                llm = ChatGoogleGenerativeAI(
+                    google_api_key=direct_gemini_key.strip(),
+                    model=settings.GEMINI_MODEL_NAME,
+                    temperature=0.0,
+                ).with_structured_output(ExtractionOutput)
+                extraction = await llm.ainvoke(prompt)
+                logger.info("Direct Gemini payment extraction succeeded.")
+                return extraction
+            except Exception as e:
+                logger.error("Direct Gemini payment extraction failed: %s", str(e))
+
+        raise ValueError("All LLM extraction options failed or keys are missing/mock.")
+
     async def orchestrator_node(self, state: PaymentMatchingState) -> dict:
         """Invokes LLM to extract structural values from text."""
         logger.info(
@@ -194,60 +256,18 @@ class PaymentMatchingWorkflow:
         prompt_template = load_prompt("orchestrator_prompt.txt")
         prompt = prompt_template.format(raw_text=state.raw_text)
         try:
-            logger.info("Attempting primary LLM extraction with Gemini")
-            extraction: ExtractionOutput = await self.llm.ainvoke(prompt)
+            extraction = await self._invoke_extraction_llm(prompt)
             logger.info("Orchestrator extraction output: %s", extraction)
             return {
                 "case_type": extraction.case_type,
                 "customer_name": extraction.customer_name,
                 "payment_amount": Decimal(str(extraction.payment_amount)),
+                "payment_reference": extraction.payment_reference,
                 "invoice_ids": extraction.invoice_ids,
                 "allocations": extraction.allocations,
             }
         except Exception as e:
-            logger.warning(
-                "Primary LLM Extraction failed, trying OpenRouter fallback: %s", str(e)
-            )
-            try:
-                from langchain_openai import ChatOpenAI
-
-                openrouter_key = settings.OPENROUTER_API_KEY
-                if (
-                    openrouter_key
-                    and not openrouter_key.startswith("mock-")
-                    and openrouter_key.strip() != ""
-                ):
-                    fallback_model = "google/gemini-2.5-flash"
-                    logger.info(
-                        "Attempting OpenRouter fallback extraction with model: %s",
-                        fallback_model,
-                    )
-                    fallback_llm = ChatOpenAI(
-                        openai_api_base="https://openrouter.ai/api/v1",
-                        openai_api_key=openrouter_key.strip(),
-                        model=fallback_model,
-                        temperature=0.0,
-                    ).with_structured_output(ExtractionOutput)
-
-                    extraction = await fallback_llm.ainvoke(prompt)
-                    logger.info(
-                        "OpenRouter fallback extraction succeeded: %s", extraction
-                    )
-                    return {
-                        "case_type": extraction.case_type,
-                        "customer_name": extraction.customer_name,
-                        "payment_amount": Decimal(str(extraction.payment_amount)),
-                        "invoice_ids": extraction.invoice_ids,
-                        "allocations": extraction.allocations,
-                    }
-                else:
-                    logger.warning(
-                        "OpenRouter API key is not configured or is a mock key. Fallback skipped."
-                    )
-            except Exception as ex:
-                logger.error("OpenRouter fallback LLM Extraction failed: %s", str(ex))
-
-            logger.error("All LLM Extraction options failed.")
+            logger.error("All LLM Extraction options failed: %s", str(e))
             return {
                 "payment_status": "FAILED",
                 "error_message": f"LLM Extraction failed: {str(e)}",
@@ -321,6 +341,7 @@ class PaymentMatchingWorkflow:
             customer_name_original=state.customer_name or "Unknown",
             payment_amount=float(state.payment_amount),
             payment_date=payment_date,
+            payment_reference=state.payment_reference,
             status="PROCESSING",
         )
         return {

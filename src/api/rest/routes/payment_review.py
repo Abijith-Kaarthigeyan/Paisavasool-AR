@@ -154,3 +154,33 @@ async def get_payment(
     if not payment:
         raise HTTPException(status_code=404, detail=f"Payment with ID {id} not found.")
     return PaymentResponse.model_validate(payment)
+
+
+@router.get(
+    "/payments/search/reference",
+    response_model=PaymentResponse,
+    summary="Search for a payment by reference number",
+)
+async def search_payment_by_reference(
+    reference: str,
+    current_user: TokenPayload = Depends(
+        require_roles(
+            [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
+        )
+    ),
+    payment_repo: PaymentRepository = Depends(get_payment_repository),
+):
+    """Retrieves payment metadata by payment reference."""
+    from sqlalchemy import select
+
+    from src.data.models.postgres.payment import Payment
+
+    result = await payment_repo.db.execute(
+        select(Payment)
+        .where(Payment.payment_reference == reference, Payment.is_deleted.is_(False))
+        .order_by(Payment.created_at.desc())
+    )
+    payment = result.scalars().first()
+    if not payment:
+        raise HTTPException(status_code=404, detail="Payment reference not found.")
+    return payment

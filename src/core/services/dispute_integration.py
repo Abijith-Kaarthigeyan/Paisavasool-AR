@@ -67,6 +67,15 @@ class DisputeIntegrationService(DisputeIntegrationInterface):
         case.status = "DISPUTED"
         await self.case_repo.update_collection_case(case)
 
+        # Update invoice status to DISPUTED in the database
+        from src.data.repositories.invoice_repository import InvoiceRepository
+
+        inv_repo = InvoiceRepository(self.case_repo.db)
+        invoice = await inv_repo.get_by_id(invoice_id)
+        if invoice:
+            invoice.status = "DISPUTED"
+            await inv_repo.update_invoice(invoice)
+
         # Cancel pending reminders
         await self.reminder_service.cancel_pending_reminders(case.id)
 
@@ -95,6 +104,23 @@ class DisputeIntegrationService(DisputeIntegrationInterface):
         # Re-open or set status to IN_PROGRESS
         case.status = "IN_PROGRESS"
         await self.case_repo.update_collection_case(case)
+
+        # Update invoice status back to its appropriate active state
+        from src.data.repositories.invoice_repository import InvoiceRepository
+
+        inv_repo = InvoiceRepository(self.case_repo.db)
+        invoice = await inv_repo.get_by_id(invoice_id)
+        if invoice:
+            today = current_datetime.date()
+            if invoice.due_date < today:
+                invoice.status = "OVERDUE"
+            elif float(invoice.outstanding_amount) >= float(invoice.total_amount):
+                invoice.status = "PENDING"
+            elif float(invoice.outstanding_amount) > 0:
+                invoice.status = "PARTIALLY_PAID"
+            else:
+                invoice.status = "PAID"
+            await inv_repo.update_invoice(invoice)
 
         # Create activity log
         await self.activity_service.create_activity(

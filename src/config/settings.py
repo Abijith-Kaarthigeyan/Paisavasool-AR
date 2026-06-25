@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     AUTH_SERVICE_URL: str = "http://auth-service:8000"
+    DISPUTE_SERVICE_URL: str = "http://localhost:8002"
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL_NAME: str = "gpt-4o-mini"
     GEMINI_API_KEY: str = ""
@@ -28,7 +29,7 @@ class Settings(BaseSettings):
     GMAIL_TOKEN_JSON: str = ""
     GMAIL_TOKEN_PATH: str = "token.json"
     EMAIL_POLLING_INTERVAL_SECONDS: int = 300
-    EMAIL_POLLING_ENABLED: bool = True
+    EMAIL_POLLING_ENABLED: bool = False
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

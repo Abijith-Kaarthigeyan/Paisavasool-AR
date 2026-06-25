@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
@@ -558,3 +558,242 @@ async def test_api_customers_filter_by_code(
         assert resp2.status_code == 200
         items2 = resp2.json()
         assert len(items2) == 0
+
+
+async def test_api_search_payment_by_reference(
+    mock_jwt_auth, db_session: AsyncSession, seed_data
+):
+    """Integration test: verifies that searching by payment reference returns the latest matching payment."""
+    payment_repo = PaymentRepository(db_session)
+    upload_repo = PaymentUploadRepository(db_session)
+
+    upload = await upload_repo.create_payment_upload(
+        file_name="ref_test.pdf",
+        raw_text="Receipt with reference",
+        uploaded_by=uuid4(),
+    )
+
+    ref_num = "TEST_REF_123"
+
+    # Create two payments with the same reference number and different created_at
+    payment1 = await payment_repo.create_payment(
+        payment_upload_id=upload.id,
+        customer_name_original="ACME OLDER",
+        payment_amount=5000.00,
+        payment_date=date.today(),
+        status="PROCESSING",
+        payment_reference=ref_num,
+    )
+    payment1.created_at = datetime.now(UTC) - timedelta(seconds=10)
+
+    payment2 = await payment_repo.create_payment(
+        payment_upload_id=upload.id,
+        customer_name_original="ACME NEWER",
+        payment_amount=6000.00,
+        payment_date=date.today(),
+        status="PROCESSING",
+        payment_reference=ref_num,
+    )
+    payment2.created_at = datetime.now(UTC)
+    await db_session.flush()
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        headers = {"Authorization": "Bearer dummy_token"}
+
+        # GET /api/v1/payments/search/reference?reference=TEST_REF_123
+        resp = await client.get(
+            f"/api/v1/payments/search/reference?reference={ref_num}", headers=headers
+        )
+        assert resp.status_code == 200
+        pay_data = resp.json()
+        assert pay_data["payment_reference"] == ref_num
+        # Should return the latest one (payment2)
+        assert pay_data["id"] == str(payment2.id)
+        assert pay_data["customer_name_original"] == "ACME NEWER"
+        assert pay_data["payment_amount"] == 6000.00
+
+
+@pytest.mark.asyncio
+async def test_workflow_extracts_and_stores_payment_reference(db_session: AsyncSession):
+    """Verifies that PaymentMatchingWorkflow parses and stores payment reference."""
+    from src.control.agents.orchestrator_agent import (
+        ExtractionOutput,
+        PaymentMatchingState,
+        PaymentMatchingWorkflow,
+    )
+    from src.core.services.audit_service import AuditService
+    from src.core.services.auto_approval_service import AutoApprovalService
+    from src.core.services.candidate_search_service import CandidateSearchService
+    from src.core.services.confidence_service import ConfidenceService
+    from src.core.services.fuzzy_matching_service import FuzzyMatchingService
+    from src.core.services.invoice_domain_service import InvoiceDomainService
+    from src.core.services.matching_service import MatchingService
+    from src.core.services.payment_creation_service import PaymentCreationService
+    from src.core.services.review_service import PaymentReviewService
+    from src.core.services.settlement_service import SettlementService
+    from src.data.repositories.audit_repository import AuditRepository
+    from src.data.repositories.customer_alias_repository import CustomerAliasRepository
+    from src.data.repositories.customer_credit_repository import (
+        CustomerCreditRepository,
+    )
+    from src.data.repositories.customer_repository import CustomerRepository
+    from src.data.repositories.invoice_repository import InvoiceRepository
+    from src.data.repositories.matching_decision_repository import (
+        MatchingDecisionRepository,
+    )
+    from src.data.repositories.payment_match_repository import PaymentMatchRepository
+    from src.data.repositories.payment_repository import PaymentRepository
+    from src.data.repositories.payment_review_queue_repository import (
+        PaymentReviewQueueRepository,
+    )
+    from src.data.repositories.payment_upload_repository import PaymentUploadRepository
+
+    # 1. Create a PaymentUpload record
+    upload_repo = PaymentUploadRepository(db_session)
+    upload = await upload_repo.create_payment_upload(
+        file_name="payment_with_ref.pdf",
+        raw_text="Payment of 1000 with ref REF-123456",
+        uploaded_by=uuid4(),
+    )
+    await db_session.flush()
+
+    # 2. Setup repos & services
+    payment_repo = PaymentRepository(db_session)
+    payment_match_repo = PaymentMatchRepository(db_session)
+    customer_credit_repo = CustomerCreditRepository(db_session)
+    matching_decision_repo = MatchingDecisionRepository(db_session)
+    customer_repo = CustomerRepository(db_session)
+    customer_alias_repo = CustomerAliasRepository(db_session)
+    invoice_repo = InvoiceRepository(db_session)
+    payment_review_repo = PaymentReviewQueueRepository(db_session)
+    audit_repo = AuditRepository(db_session)
+
+    payment_creation_service = PaymentCreationService(payment_repo)
+    matching_service = MatchingService(invoice_repo, customer_repo, customer_alias_repo)
+    candidate_search_service = CandidateSearchService(invoice_repo, customer_repo)
+    fuzzy_matching_service = FuzzyMatchingService()
+    confidence_service = ConfidenceService()
+    auto_approval_service = AutoApprovalService(matching_decision_repo)
+    invoice_domain_service = InvoiceDomainService(invoice_repo)
+    audit_service = AuditService(audit_repo)
+    settlement_service = SettlementService(
+        db=db_session,
+        payment_repository=payment_repo,
+        invoice_repository=invoice_repo,
+        payment_match_repository=payment_match_repo,
+        customer_credit_repository=customer_credit_repo,
+        matching_decision_repository=matching_decision_repo,
+        invoice_domain_service=invoice_domain_service,
+        audit_service=audit_service,
+    )
+    review_service = PaymentReviewService(
+        payment_review_repository=payment_review_repo,
+        payment_repository=payment_repo,
+        payment_upload_repository=upload_repo,
+        settlement_service=settlement_service,
+        audit_service=audit_service,
+    )
+
+    workflow = PaymentMatchingWorkflow(
+        payment_upload_repository=upload_repo,
+        payment_creation_service=payment_creation_service,
+        matching_service=matching_service,
+        candidate_search_service=candidate_search_service,
+        fuzzy_matching_service=fuzzy_matching_service,
+        confidence_service=confidence_service,
+        auto_approval_service=auto_approval_service,
+        review_service=review_service,
+        settlement_service=settlement_service,
+    )
+
+    mock_extraction = ExtractionOutput(
+        case_type="NO_INVOICE",
+        customer_name="ACME",
+        payment_amount=1000.00,
+        payment_reference="REF-123456",
+        invoice_ids=[],
+        allocation_provided=False,
+        allocations=[],
+    )
+
+    from unittest.mock import AsyncMock
+
+    workflow._invoke_extraction_llm = AsyncMock(return_value=mock_extraction)
+
+    initial_state = PaymentMatchingState(
+        payment_upload_id=upload.id,
+        raw_text=upload.raw_text,
+    )
+    final_state_dict = await workflow.graph.ainvoke(initial_state.model_dump())
+    final_state = PaymentMatchingState(**final_state_dict)
+
+    # Assertions
+    assert final_state.payment_reference == "REF-123456"
+    assert final_state.payment_id is not None
+
+    # Check database
+    payment_record = await payment_repo.get_by_id(final_state.payment_id)
+    assert payment_record is not None
+    assert payment_record.payment_reference == "REF-123456"
+    assert payment_record.payment_amount == 1000.00
+    assert payment_record.customer_name_original == "ACME"
+
+
+@pytest.mark.asyncio
+async def test_dispute_resolution_restores_invoice_status(
+    db_session: AsyncSession, seed_data
+):
+    """Verify that resolving a dispute correctly reverts the invoice status based on due date and outstanding amount."""
+    from unittest.mock import AsyncMock
+
+    from src.core.services.collection_activity_service import CollectionActivityService
+    from src.core.services.dispute_integration import DisputeIntegrationService
+    from src.data.models.postgres.collection_case import CollectionCase
+    from src.data.repositories.collection_activity_repository import (
+        CollectionActivityRepository,
+    )
+    from src.data.repositories.collection_case_repository import (
+        CollectionCaseRepository,
+    )
+
+    invoice = seed_data["invoices"][
+        "overdue"
+    ]  # INV-001 (total = 10000, outstanding = 10000, due date in the past)
+    invoice.status = "PENDING"
+    await db_session.flush()
+
+    case_repo = CollectionCaseRepository(db_session)
+    # Create an active collection case for this invoice
+    case = CollectionCase(
+        invoice_id=invoice.id,
+        customer_id=seed_data["customer"].id,
+        outstanding_amount_snapshot=10000.0,
+        aging_bucket="0-30",
+        priority="LOW",
+        status="OPEN",
+    )
+    db_session.add(case)
+    await db_session.flush()
+
+    activity_repo = CollectionActivityRepository(db_session)
+    activity_service = CollectionActivityService(activity_repo)
+
+    reminder_service = AsyncMock()
+
+    dispute_service = DisputeIntegrationService(
+        case_repo=case_repo,
+        activity_service=activity_service,
+        reminder_service=reminder_service,
+    )
+
+    # 1. Flag dispute
+    await dispute_service.flag_dispute(invoice.id, datetime.now(UTC))
+    assert invoice.status == "DISPUTED"
+    assert case.status == "DISPUTED"
+
+    # 2. Resolve dispute (should revert to OVERDUE because due date is in the past)
+    await dispute_service.resolve_dispute(invoice.id, datetime.now(UTC))
+    assert invoice.status == "OVERDUE"
+    assert case.status == "IN_PROGRESS"
