@@ -60,11 +60,74 @@ class InvoiceResponse(InvoiceBase):
     customer_id: UUID
     customer: CustomerResponse | None = None
     batch_id: UUID
+    current_version: int = 1
     created_at: datetime
     updated_at: datetime
 
     class Config:
         from_attributes = True
+
+
+class InvoiceAmendItemRequest(BaseModel):
+    description: str
+    quantity: float
+    unit_price: float
+    amount: float
+
+
+class InvoiceAmendRequest(BaseModel):
+    subtotal_amount: float
+    tax_amount: float
+    total_amount: float
+    invoice_date: str | None = None
+    due_date: str | None = None
+    currency: SupportedCurrency | None = None
+    items: list[InvoiceAmendItemRequest] = Field(default_factory=list)
+    change_reason: str | None = None
+    change_source: str = "DISPUTE_AMENDMENT"
+    dispute_id: UUID | None = None
+    recommendation_id: UUID | None = None
+    created_by: str = "dispute-service"
+
+
+class InvoiceAmendResponse(BaseModel):
+    invoice_id: UUID
+    invoice_number: str
+    version: int
+    total_amount: float
+    outstanding_amount: float
+    status: InvoiceStatus
+    paid_amount: float
+    credit_amount: float = 0.0
+    customer_credit_id: str | None = None
+
+
+class InvoiceVersionSummary(BaseModel):
+    version_number: int
+    change_reason: str | None = None
+    change_source: str
+    dispute_id: str | None = None
+    recommendation_id: str | None = None
+    created_by: str | None = None
+    created_at: str
+    is_current: bool
+
+
+class InvoiceVersionListResponse(BaseModel):
+    versions: list[InvoiceVersionSummary]
+
+
+class InvoiceVersionDetailResponse(BaseModel):
+    version_number: int
+    invoice_snapshot: dict[str, object]
+    items_snapshot: list[object]
+    change_reason: str | None = None
+    change_source: str | None = None
+    dispute_id: str | None = None
+    recommendation_id: str | None = None
+    created_by: str | None = None
+    created_at: str | None = None
+    is_current: bool
 
 
 class InvoiceListResponse(BaseModel):

@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select
@@ -109,6 +110,29 @@ class InvoiceRepository:
             )
         )
         return list(result.scalars().all())
+
+    async def replace_invoice_items(
+        self, invoice_id: UUID, items: list[dict]
+    ) -> list[InvoiceItem]:
+        """Soft-deletes existing items and creates new line items."""
+        existing = await self.get_invoice_items(invoice_id)
+        now = datetime.now(UTC)
+        for item in existing:
+            item.is_deleted = True
+            item.deleted_at = now
+
+        created: list[InvoiceItem] = []
+        for row in items:
+            created.append(
+                await self.create_invoice_item(
+                    invoice_id=invoice_id,
+                    description=str(row.get("description", "")),
+                    quantity=float(row.get("quantity", 0)),
+                    unit_price=float(row.get("unit_price", 0)),
+                    amount=float(row.get("amount", 0)),
+                )
+            )
+        return created
 
     async def update_invoice(self, invoice: Invoice) -> Invoice:
         await self.db.flush()

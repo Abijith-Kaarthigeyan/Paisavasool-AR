@@ -11,6 +11,7 @@ from src.data.models.postgres.invoice_extraction_result import InvoiceExtraction
 from src.data.models.postgres.invoice_item import InvoiceItem
 from src.data.models.postgres.invoice_upload_batch import InvoiceUploadBatch
 from src.data.models.postgres.invoice_upload_file import InvoiceUploadFile
+from src.data.models.postgres.invoice_version import InvoiceVersion
 from src.data.models.postgres.matching_decision import MatchingDecision
 from src.data.models.postgres.payment import Payment
 from src.data.models.postgres.payment_match import PaymentMatch
@@ -27,6 +28,7 @@ __all__ = [
     "CustomerAlias",
     "Invoice",
     "InvoiceItem",
+    "InvoiceVersion",
     "InvoiceUploadBatch",
     "InvoiceUploadFile",
     "InvoiceExtractionResult",

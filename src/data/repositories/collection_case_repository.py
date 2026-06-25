@@ -47,6 +47,18 @@ class CollectionCaseRepository:
         )
         return result.scalar_one_or_none()
 
+    async def get_cases_by_invoice_id(self, invoice_id: UUID) -> list[CollectionCase]:
+        """Fetch all collection cases for an invoice, newest first."""
+        result = await self.db.execute(
+            select(CollectionCase)
+            .where(
+                CollectionCase.invoice_id == invoice_id,
+                CollectionCase.is_deleted.is_(False),
+            )
+            .order_by(CollectionCase.created_at.desc())
+        )
+        return list(result.scalars().all())
+
     async def create_collection_case(
         self,
         *,

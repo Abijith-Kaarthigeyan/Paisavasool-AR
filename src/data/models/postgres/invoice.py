@@ -1,7 +1,16 @@
 from datetime import date, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Numeric, String, func
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.data.clients.postgres_client import AR_SCHEMA, Base
@@ -27,6 +36,7 @@ class Invoice(Base):
     total_amount: Mapped[float] = mapped_column(Numeric(15, 2), nullable=False)
     outstanding_amount: Mapped[float] = mapped_column(Numeric(15, 2), nullable=False)
     status: Mapped[str] = mapped_column(String(50), default="PENDING", nullable=False)
+    current_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     batch_id: Mapped[UUID] = mapped_column(
         ForeignKey(f"{AR_SCHEMA}.invoice_upload_batches.id"), nullable=False
     )
@@ -55,3 +65,4 @@ class Invoice(Base):
     )
     extractions = relationship("InvoiceExtractionResult", back_populates="invoice")
     reviews = relationship("ReviewQueue", back_populates="invoice")
+    versions = relationship("InvoiceVersion", back_populates="invoice")

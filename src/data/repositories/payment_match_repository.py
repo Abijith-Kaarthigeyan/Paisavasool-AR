@@ -65,3 +65,17 @@ class PaymentMatchRepository:
             )
         )
         return list(result.scalars().all())
+
+    async def get_matches_by_invoice_id(self, invoice_id: UUID) -> list[PaymentMatch]:
+        """Retrieves all match records for a given invoice."""
+        result = await self.db.execute(
+            select(PaymentMatch).where(
+                PaymentMatch.invoice_id == invoice_id,
+                PaymentMatch.is_deleted.is_(False),
+            )
+        )
+        return list(result.scalars().all())
+
+    async def get_total_paid_for_invoice(self, invoice_id: UUID) -> float:
+        matches = await self.get_matches_by_invoice_id(invoice_id)
+        return sum(float(m.matched_amount) for m in matches)
