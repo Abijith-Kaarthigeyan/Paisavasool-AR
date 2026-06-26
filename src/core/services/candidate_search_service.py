@@ -1,5 +1,6 @@
 from uuid import UUID
 
+from src.core.services.invoice_status_resolver import InvoiceStatusResolver
 from src.data.repositories.customer_repository import CustomerRepository
 from src.data.repositories.invoice_repository import InvoiceRepository
 from src.observability.logging.logger import logger
@@ -73,7 +74,7 @@ class CandidateSearchService:
                     select(Invoice)
                     .options(selectinload(Invoice.customer))
                     .where(
-                        Invoice.status.in_(["PENDING", "PARTIALLY_PAID"]),
+                        Invoice.status.in_(InvoiceStatusResolver.OPEN_INVOICE_STATUSES),
                         Invoice.outstanding_amount > 0,
                         Invoice.is_deleted.is_(False),
                     )

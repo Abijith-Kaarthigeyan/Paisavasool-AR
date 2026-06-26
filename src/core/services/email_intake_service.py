@@ -11,6 +11,7 @@ from googleapiclient.discovery import build
 from src.config.settings import settings
 from src.core.services.audit_service import AuditService
 from src.core.services.email_classification_agent import EmailIntakeClassificationAgent
+from src.core.services.email_header_utils import extract_thread_metadata
 from src.core.services.pdf_extraction_service import PDFExtractionService
 from src.core.services.raw_content_builder import RawContentBuilder
 from src.core.services.routing_service import SYSTEM_USER_ID, RoutingService
@@ -142,6 +143,7 @@ class EmailIntakeService:
                     .execute()
                 )
                 headers = msg.get("payload", {}).get("headers", [])
+                thread_meta = extract_thread_metadata(msg)
                 subject = next(
                     (h["value"] for h in headers if h["name"].lower() == "subject"), ""
                 )
@@ -215,6 +217,10 @@ class EmailIntakeService:
                     email_subject=subject,
                     email_body=body_text,
                     raw_content=raw_content,
+                    gmail_thread_id=thread_meta.get("gmail_thread_id"),
+                    rfc_message_id=thread_meta.get("rfc_message_id"),
+                    in_reply_to=thread_meta.get("in_reply_to"),
+                    email_references=thread_meta.get("email_references"),
                 )
                 intake_id = intake.id  # Save primitive ID immediately before commit
                 await db.commit()  # commit immediately to reserve the message_id

@@ -26,6 +26,8 @@ class ReviewService:
         invoice_id: UUID | None,
         review_reason: str,
         assigned_to: UUID | None = None,
+        batch_file_id: UUID | None = None,
+        proposed_invoice_json: dict | None = None,
     ) -> ReviewQueue:
         """Pushes an invoice or extraction failure to the review queue."""
         logger.info(
@@ -39,6 +41,8 @@ class ReviewService:
             invoice_id=invoice_id,
             review_reason=review_reason,
             assigned_to=assigned_to,
+            batch_file_id=batch_file_id,
+            proposed_invoice_json=proposed_invoice_json,
         )
 
     async def list_review_queue(self) -> list[ReviewQueue]:

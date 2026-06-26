@@ -34,6 +34,12 @@ class EmailIntake(Base):
     message_id: Mapped[str] = mapped_column(
         String(255), unique=True, nullable=False, index=True
     )
+    gmail_thread_id: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, index=True
+    )
+    rfc_message_id: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    in_reply_to: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    email_references: Mapped[str | None] = mapped_column(Text, nullable=True)
     customer_email: Mapped[str] = mapped_column(String(255), nullable=False)
     email_subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
     email_body: Mapped[str | None] = mapped_column(Text, nullable=True)

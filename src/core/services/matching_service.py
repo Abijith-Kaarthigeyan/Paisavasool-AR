@@ -1,3 +1,4 @@
+from src.core.services.invoice_status_resolver import InvoiceStatusResolver
 from src.core.services.normalization_service import NormalizationService
 from src.data.repositories.customer_alias_repository import CustomerAliasRepository
 from src.data.repositories.customer_repository import CustomerRepository
@@ -124,9 +125,9 @@ class MatchingService:
                     "matched_invoice_ids": [],
                 }
 
-            if invoice.status not in ("PENDING", "PARTIALLY_PAID"):
+            if invoice.status not in InvoiceStatusResolver.OPEN_INVOICE_STATUSES:
                 logger.info(
-                    "Invoice %s has status %s, not PENDING/PARTIALLY_PAID",
+                    "Invoice %s has status %s, not an open invoice status",
                     invoice.invoice_number,
                     invoice.status,
                 )

@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.exceptions.business_exceptions import ValidationException
 from src.core.services.audit_service import AuditService
 from src.core.services.invoice_domain_service import InvoiceDomainService
+from src.core.services.invoice_status_resolver import InvoiceStatusResolver
 from src.core.services.normalization_service import NormalizationService
 from src.data.repositories.customer_credit_repository import CustomerCreditRepository
 from src.data.repositories.invoice_repository import InvoiceRepository
@@ -170,7 +171,7 @@ class SettlementService:
                     inv = await self.invoice_repository.get_by_number(normalized_num)
                     if (
                         inv
-                        and inv.status in ("PENDING", "PARTIALLY_PAID")
+                        and inv.status in InvoiceStatusResolver.OPEN_INVOICE_STATUSES
                         and inv.outstanding_amount > 0
                     ):
                         invoices_to_allocate.append(inv)

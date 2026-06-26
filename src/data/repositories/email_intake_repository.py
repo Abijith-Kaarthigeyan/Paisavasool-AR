@@ -53,6 +53,10 @@ class EmailIntakeRepository:
         email_subject: str | None = None,
         email_body: str | None = None,
         raw_content: str | None = None,
+        gmail_thread_id: str | None = None,
+        rfc_message_id: str | None = None,
+        in_reply_to: str | None = None,
+        email_references: str | None = None,
     ) -> EmailIntake:
         """Creates and persists a new EmailIntake record.
 
@@ -72,6 +76,10 @@ class EmailIntakeRepository:
             email_subject=email_subject,
             email_body=email_body,
             raw_content=raw_content,
+            gmail_thread_id=gmail_thread_id,
+            rfc_message_id=rfc_message_id,
+            in_reply_to=in_reply_to,
+            email_references=email_references,
             routing_status="PENDING",
         )
         self.db.add(intake)

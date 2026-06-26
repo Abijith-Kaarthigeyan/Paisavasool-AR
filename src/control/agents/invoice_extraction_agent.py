@@ -12,7 +12,6 @@ from pydantic import BaseModel
 
 from src.config.settings import settings
 from src.core.exceptions.business_exceptions import (
-    DuplicateInvoiceException,
     ValidationException,
 )
 from src.core.services.audit_service import AuditService
@@ -45,6 +44,8 @@ class InvoiceUploadState(BaseModel):
     invoice_id: UUID | None = None
     validation_passed: bool = False
     duplicate_found: bool = False
+    existing_invoice_id: UUID | None = None
+    review_item_id: UUID | None = None
     review_required: bool = False
     review_reason: str | None = None
     batch_status: str = "PROCESSING"
@@ -459,15 +460,15 @@ async def duplicate_detection_node(
     invoice_repo = InvoiceRepository(db)
     duplicate_detector = DuplicateDetectionService(invoice_repo)
 
-    try:
-        await duplicate_detector.check_duplicate(state.normalized_invoice_number)
-        return {"duplicate_found": False}
-    except DuplicateInvoiceException:
+    existing = await duplicate_detector.find_existing(state.normalized_invoice_number)
+    if existing:
         return {
             "duplicate_found": True,
+            "existing_invoice_id": existing.id,
             "review_required": True,
             "review_reason": "DUPLICATE_INVOICE",
         }
+    return {"duplicate_found": False}
 
 
 async def customer_resolution_node(
@@ -597,16 +598,25 @@ async def review_queue_node(
 
     db = config["configurable"]["db"]
     user_id = config["configurable"]["user_id"]
+    file_id = config["configurable"]["file_id"]
     review_repo = ReviewRepository(db)
     audit_repo = AuditRepository(db)
 
     review_service = ReviewService(review_repo)
     audit_service = AuditService(audit_repo)
 
+    invoice_id = state.invoice_id
+    proposed_json = None
+    if state.review_reason == "DUPLICATE_INVOICE":
+        invoice_id = state.existing_invoice_id
+        proposed_json = state.extracted_invoice
+
     review_item = await review_service.create_review_item(
         batch_id=state.batch_id,
-        invoice_id=state.invoice_id,  # Nullable
+        invoice_id=invoice_id,
         review_reason=state.review_reason or "VALIDATION_FAILED",
+        batch_file_id=file_id,
+        proposed_invoice_json=proposed_json,
     )
 
     await audit_service.log_action(
@@ -616,7 +626,7 @@ async def review_queue_node(
         user_id=user_id,
         metadata={"review_reason": review_item.review_reason},
     )
-    return {}
+    return {"review_item_id": review_item.id}
 
 
 async def audit_node(
@@ -640,10 +650,29 @@ async def batch_update_node(
 
     batch.processed_files += 1
 
-    if state.review_required:
-        batch.failed_count += 1
-        import json
+    import json
 
+    if (
+        state.review_required
+        and state.review_reason == "DUPLICATE_INVOICE"
+        and state.existing_invoice_id
+    ):
+        batch.pending_review_count += 1
+        error_payload = {
+            "reason": "DUPLICATE_INVOICE",
+            "review_item_id": str(state.review_item_id)
+            if state.review_item_id
+            else None,
+            "existing_invoice_id": str(state.existing_invoice_id),
+            "raw_text": state.raw_text or "",
+        }
+        await batch_repo.update_batch_file_status(
+            file_id=file_id,
+            status="PENDING_REVIEW",
+            error_message=json.dumps(error_payload),
+        )
+    elif state.review_required:
+        batch.failed_count += 1
         error_payload = {
             "reason": state.review_reason or "VALIDATION_FAILED",
             "raw_text": state.raw_text or "",
@@ -663,11 +692,18 @@ async def batch_update_node(
     extracted_json = state.extracted_invoice or {}
 
     # Calculate simple confidence if none (just as metadata)
-    confidence = 100.0 if not state.review_required else 0.0
+    if state.review_reason == "DUPLICATE_INVOICE":
+        confidence = 50.0
+    else:
+        confidence = 100.0 if not state.review_required else 0.0
+
+    invoice_id_for_result = state.invoice_id
+    if state.review_reason == "DUPLICATE_INVOICE":
+        invoice_id_for_result = state.existing_invoice_id
 
     await batch_repo.create_extraction_result(
         batch_id=state.batch_id,
-        invoice_id=state.invoice_id,  # Nullable
+        invoice_id=invoice_id_for_result,
         raw_text=raw_text,
         extracted_json=extracted_json,
         confidence=confidence,

@@ -24,8 +24,17 @@ class EmailIntakeDTO(BaseModel):
         None, description="The plain text body of the email."
     )
     message_id: str | None = Field(None, description="Unique message ID of the email.")
+    gmail_thread_id: str | None = Field(
+        None, description="Gmail thread ID shared by all messages in the conversation."
+    )
+    rfc_message_id: str | None = Field(
+        None, description="RFC Message-ID header of the inbound email."
+    )
+    in_reply_to: str | None = Field(
+        None, description="In-Reply-To header from the inbound email."
+    )
     references: str | None = Field(
-        None, description="In-reply-to or message references header."
+        None, description="References header from the inbound email."
     )
     raw_content: str | None = Field(
         None, description="Normalized email and attachment text."

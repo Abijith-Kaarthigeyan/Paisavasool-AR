@@ -117,6 +117,8 @@ class CollectionCaseDetailResponse(CollectionCaseResponse):
 class AgingSummaryResponse(BaseModel):
     """Schema representing summary of outstanding amounts grouped by aging bucket."""
 
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
+
     outstanding_amount: float = Field(
         0.0, description="Total active outstanding amount"
     )

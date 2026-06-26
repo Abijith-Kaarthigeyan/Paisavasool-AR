@@ -4,6 +4,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.services.invoice_status_resolver import InvoiceStatusResolver
 from src.data.models.postgres.invoice import Invoice
 from src.data.models.postgres.invoice_item import InvoiceItem
 
@@ -154,7 +155,7 @@ class InvoiceRepository:
             .options(selectinload(Invoice.customer))
             .where(
                 Invoice.customer_id == customer_id,
-                Invoice.status.in_(["PENDING", "PARTIALLY_PAID"]),
+                Invoice.status.in_(InvoiceStatusResolver.OPEN_INVOICE_STATUSES),
                 Invoice.outstanding_amount > 0,
                 Invoice.is_deleted.is_(False),
             )

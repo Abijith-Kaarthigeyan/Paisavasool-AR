@@ -1,9 +1,21 @@
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.api.rest.collections_dependencies import (
+    get_audit_service,
+    get_collection_activity_service,
+    get_collection_case_repository,
+    get_collection_case_service,
+)
 from src.core.services.audit_service import AuditService
 from src.core.services.batch_service import BatchService
+from src.core.services.collection_activity_service import CollectionActivityService
+from src.core.services.collection_case_service import CollectionCaseService
+from src.core.services.duplicate_upload_review_service import (
+    DuplicateUploadReviewService,
+)
 from src.core.services.email_reader_service import EmailReaderService
+from src.core.services.invoice_amendment_service import InvoiceAmendmentService
 from src.core.services.invoice_creation_service import InvoiceCreationService
 from src.core.services.invoice_domain_service import InvoiceDomainService
 from src.core.services.payment_matching_trigger_service import (
@@ -13,11 +25,14 @@ from src.core.services.payment_upload_service import PaymentUploadService
 from src.core.services.review_service import PaymentReviewService, ReviewService
 from src.core.services.settlement_service import SettlementService
 from src.data.clients.postgres_client import get_async_db
+from src.data.repositories.aging_snapshot_repository import AgingSnapshotRepository
 from src.data.repositories.audit_repository import AuditRepository
 from src.data.repositories.batch_repository import BatchRepository
+from src.data.repositories.collection_case_repository import CollectionCaseRepository
 from src.data.repositories.customer_credit_repository import CustomerCreditRepository
 from src.data.repositories.customer_repository import CustomerRepository
 from src.data.repositories.invoice_repository import InvoiceRepository
+from src.data.repositories.invoice_version_repository import InvoiceVersionRepository
 from src.data.repositories.matching_decision_repository import (
     MatchingDecisionRepository,
 )
@@ -48,6 +63,34 @@ def get_invoice_domain_service(
 
 def get_review_service(db: AsyncSession = Depends(get_async_db)) -> ReviewService:
     return ReviewService(review_repository=ReviewRepository(db=db))
+
+
+def get_duplicate_upload_review_service(
+    db: AsyncSession = Depends(get_async_db),
+    case_repo: CollectionCaseRepository = Depends(get_collection_case_repository),
+    case_service: CollectionCaseService = Depends(get_collection_case_service),
+    activity_service: CollectionActivityService = Depends(
+        get_collection_activity_service
+    ),
+    audit_service: AuditService = Depends(get_audit_service),
+) -> DuplicateUploadReviewService:
+    return DuplicateUploadReviewService(
+        review_repository=ReviewRepository(db),
+        invoice_repository=InvoiceRepository(db),
+        batch_repository=BatchRepository(db),
+        amendment_service=InvoiceAmendmentService(
+            invoice_repository=InvoiceRepository(db),
+            invoice_version_repository=InvoiceVersionRepository(db),
+            payment_match_repository=PaymentMatchRepository(db),
+            collection_case_repository=case_repo,
+            collection_case_service=case_service,
+            collection_activity_service=activity_service,
+            aging_snapshot_repository=AgingSnapshotRepository(db),
+            customer_credit_repository=CustomerCreditRepository(db),
+            audit_service=audit_service,
+        ),
+        audit_service=audit_service,
+    )
 
 
 def get_payment_matching_trigger_service() -> PaymentMatchingTriggerService:

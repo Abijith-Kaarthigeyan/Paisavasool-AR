@@ -131,6 +131,7 @@ class CustomerRepository:
         """
         from sqlalchemy.orm import selectinload
 
+        from src.core.services.invoice_status_resolver import InvoiceStatusResolver
         from src.data.models.postgres.invoice import Invoice
 
         query = (
@@ -138,7 +139,7 @@ class CustomerRepository:
             .options(selectinload(Customer.aliases))
             .join(Invoice, Invoice.customer_id == Customer.id)
             .where(
-                Invoice.status.in_(["PENDING", "PARTIALLY_PAID"]),
+                Invoice.status.in_(InvoiceStatusResolver.OPEN_INVOICE_STATUSES),
                 Invoice.outstanding_amount > 0,
                 Invoice.is_deleted.is_(False),
                 Customer.is_deleted.is_(False),

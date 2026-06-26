@@ -7,7 +7,7 @@ from pydantic import BaseModel
 BatchStatus = Literal[
     "UPLOADED", "PROCESSING", "COMPLETED", "PARTIAL_SUCCESS", "FAILED"
 ]
-FileStatus = Literal["UPLOADED", "EXTRACTED", "FAILED", "IMPORTED"]
+FileStatus = Literal["UPLOADED", "EXTRACTED", "FAILED", "IMPORTED", "PENDING_REVIEW"]
 
 
 class BatchFileResponse(BaseModel):
@@ -29,6 +29,7 @@ class BatchResponse(BaseModel):
     processed_files: int
     success_count: int
     failed_count: int
+    pending_review_count: int = 0
     status: BatchStatus
     uploaded_by: UUID
     uploaded_at: datetime

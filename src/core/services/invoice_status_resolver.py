@@ -5,6 +5,7 @@ class InvoiceStatusResolver:
     """Derives invoice status from outstanding amount, total, and due date."""
 
     EPSILON = 0.01
+    OPEN_INVOICE_STATUSES = ("PENDING", "PARTIALLY_PAID", "OVERDUE", "DISPUTED")
 
     @classmethod
     def resolve_status(

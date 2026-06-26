@@ -205,6 +205,7 @@ class BatchService:
                         "status": batch.status,
                         "success_count": batch.success_count,
                         "failed_count": batch.failed_count,
+                        "pending_review_count": batch.pending_review_count,
                     },
                 )
                 await session.commit()

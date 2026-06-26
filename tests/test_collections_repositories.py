@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from src.data.models.postgres.aging_snapshot import AgingSnapshot
 from src.data.models.postgres.customer import Customer
 from src.data.models.postgres.invoice import Invoice
 from src.data.models.postgres.invoice_upload_batch import InvoiceUploadBatch
@@ -107,6 +108,40 @@ async def test_case_repository_operations(db_session: AsyncSession, seed_ar_data
     # 4. Aging summary metrics
     summary = await case_repo.get_aging_summary()
     assert summary["0-30"] == 1180.00
+
+
+@pytest.mark.asyncio
+async def test_aging_summary_ignores_invoice_snapshots(
+    db_session: AsyncSession, seed_ar_data
+):
+    """Open collection cases are the source of truth for collections aging analytics."""
+    case_repo = CollectionCaseRepository(db_session)
+    invoice = seed_ar_data["invoice"]
+    customer = seed_ar_data["customer"]
+
+    await case_repo.create_collection_case(
+        invoice_id=invoice.id,
+        customer_id=customer.id,
+        outstanding_amount_snapshot=float(invoice.outstanding_amount),
+        aging_bucket="61-90",
+        priority="HIGH",
+        status="IN_PROGRESS",
+    )
+
+    db_session.add(
+        AgingSnapshot(
+            snapshot_date=date.today(),
+            customer_id=customer.id,
+            invoice_id=invoice.id,
+            outstanding_amount=2800.00,
+            aging_bucket="CURRENT",
+        )
+    )
+    await db_session.flush()
+
+    summary = await case_repo.get_aging_summary()
+    assert summary["CURRENT"] == 0.0
+    assert summary["61-90"] == 1180.00
 
 
 @pytest.mark.asyncio

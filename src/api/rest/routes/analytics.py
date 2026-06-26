@@ -16,7 +16,7 @@ async def get_analytics_aging(
     ),
     case_repo: CollectionCaseRepository = Depends(get_collection_case_repository),
 ):
-    """Retrieve collections aging summary grouping outstanding amounts into buckets."""
+    """Retrieve collections aging summary from open collection cases grouped by bucket."""
     summary = await case_repo.get_aging_summary()
     total = sum(summary.values())
     return AgingSummaryResponse(
