@@ -142,16 +142,18 @@ class PaymentUploadService:
         self,
         *,
         file_name: str,
-        pdf_bytes: bytes,
+        pdf_bytes: bytes | None = None,
+        raw_text: str | None = None,
         uploaded_by: UUID,
     ) -> PaymentUpload:
         """Processes a payment PDF upload.
 
-        Extracts raw text, and hands off the data to create_upload to persist and matching.
+        Extracts raw text (unless pre-extracted), and hands off to create_upload.
 
         Args:
             file_name: The name of the uploaded PDF file.
-            pdf_bytes: Raw binary content of the PDF.
+            pdf_bytes: Raw binary content of the PDF (optional if raw_text provided).
+            raw_text: Pre-extracted plain text to skip pdfplumber (unified upload gateway).
             uploaded_by: UUID of the user performing the upload.
 
         Returns:
@@ -159,26 +161,34 @@ class PaymentUploadService:
 
         Raises:
             ExtractionFailedException: If text extraction from the PDF fails.
+            ValueError: If neither pdf_bytes nor raw_text is provided.
             Exception: If any transaction or database operation fails (forcing a rollback).
         """
         logger.info("Processing payment upload: %s by user: %s", file_name, uploaded_by)
 
-        # 1. Extract text from PDF
-        try:
-            raw_text = PDFExtractionService.extract_text(pdf_bytes)
-            if not raw_text:
-                raise ExtractionFailedException("PDF extraction returned empty text.")
-        except Exception as e:
-            logger.error("Text extraction failed for file %s: %s", file_name, str(e))
-            if isinstance(e, ExtractionFailedException):
-                raise e
-            raise ExtractionFailedException(
-                f"Failed to extract text from PDF: {str(e)}"
-            ) from e
+        if raw_text is not None:
+            resolved_text = raw_text
+        elif pdf_bytes is not None:
+            try:
+                resolved_text = PDFExtractionService.extract_text(pdf_bytes)
+                if not resolved_text:
+                    raise ExtractionFailedException(
+                        "PDF extraction returned empty text."
+                    )
+            except Exception as e:
+                logger.error(
+                    "Text extraction failed for file %s: %s", file_name, str(e)
+                )
+                if isinstance(e, ExtractionFailedException):
+                    raise e
+                raise ExtractionFailedException(
+                    f"Failed to extract text from PDF: {str(e)}"
+                ) from e
+        else:
+            raise ValueError("Either pdf_bytes or raw_text must be provided.")
 
-        # 2. Delegate to unified creation flow
         return await self.create_upload(
-            raw_text=raw_text,
+            raw_text=resolved_text,
             file_name=file_name,
             uploaded_by=uploaded_by,
         )

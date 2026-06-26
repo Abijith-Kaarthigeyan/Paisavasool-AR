@@ -17,6 +17,7 @@ from src.api.rest.routes.collections import (
     router_reminders,
 )
 from src.api.rest.routes.customers import router as customers_router
+from src.api.rest.routes.document_upload import router as document_upload_router
 from src.api.rest.routes.email_intake_routes import router as email_intake_router
 from src.api.rest.routes.invoices import router as invoice_router
 from src.api.rest.routes.payment_review import router as payment_review_router
@@ -122,6 +123,7 @@ app.add_exception_handler(Exception, global_exception_handler)
 
 # Include API routes
 app.include_router(upload_router, prefix="/api/v1")
+app.include_router(document_upload_router, prefix="/api/v1")
 app.include_router(email_intake_router, prefix="/api/v1")
 app.include_router(invoice_router, prefix="/api/v1")
 app.include_router(review_router, prefix="/api/v1")

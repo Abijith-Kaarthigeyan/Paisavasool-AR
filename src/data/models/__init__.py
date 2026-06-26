@@ -5,6 +5,10 @@ from src.data.models.postgres.collection_case import CollectionCase
 from src.data.models.postgres.customer import Customer
 from src.data.models.postgres.customer_alias import CustomerAlias
 from src.data.models.postgres.customer_credit import CustomerCredit
+from src.data.models.postgres.document_upload_session import (
+    DocumentUploadFile,
+    DocumentUploadSession,
+)
 from src.data.models.postgres.email_intake import EmailIntake
 from src.data.models.postgres.invoice import Invoice
 from src.data.models.postgres.invoice_extraction_result import InvoiceExtractionResult
@@ -49,4 +53,6 @@ __all__ = [
     "ReminderHistory",
     "AgingSnapshot",
     "EmailIntake",
+    "DocumentUploadSession",
+    "DocumentUploadFile",
 ]

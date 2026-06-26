@@ -11,6 +11,7 @@ from src.core.services.audit_service import AuditService
 from src.core.services.batch_service import BatchService
 from src.core.services.collection_activity_service import CollectionActivityService
 from src.core.services.collection_case_service import CollectionCaseService
+from src.core.services.document_upload_service import DocumentUploadService
 from src.core.services.duplicate_upload_review_service import (
     DuplicateUploadReviewService,
 )
@@ -31,6 +32,7 @@ from src.data.repositories.batch_repository import BatchRepository
 from src.data.repositories.collection_case_repository import CollectionCaseRepository
 from src.data.repositories.customer_credit_repository import CustomerCreditRepository
 from src.data.repositories.customer_repository import CustomerRepository
+from src.data.repositories.document_upload_repository import DocumentUploadRepository
 from src.data.repositories.invoice_repository import InvoiceRepository
 from src.data.repositories.invoice_version_repository import InvoiceVersionRepository
 from src.data.repositories.matching_decision_repository import (
@@ -107,6 +109,18 @@ def get_payment_upload_service(
         payment_upload_repository=PaymentUploadRepository(db=db),
         matching_trigger_service=trigger_service,
         audit_service=AuditService(audit_repository=AuditRepository(db=db)),
+    )
+
+
+def get_document_upload_service(
+    db: AsyncSession = Depends(get_async_db),
+    batch_service: BatchService = Depends(get_batch_service),
+    payment_upload_service: PaymentUploadService = Depends(get_payment_upload_service),
+) -> DocumentUploadService:
+    return DocumentUploadService(
+        document_upload_repository=DocumentUploadRepository(db=db),
+        batch_service=batch_service,
+        payment_upload_service=payment_upload_service,
     )
 
 

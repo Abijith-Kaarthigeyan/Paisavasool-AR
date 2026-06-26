@@ -249,6 +249,61 @@ async def test_service_process_upload_success(db_session: AsyncSession):
         assert "PAYMENT_MATCHING_TRIGGERED" in actions
 
 
+async def test_service_process_upload_with_raw_text_skips_extraction(
+    db_session: AsyncSession,
+):
+    """Pre-extracted raw_text bypasses PDFExtractionService (unified upload gateway)."""
+    repo = PaymentUploadRepository(db_session)
+    trigger = PaymentMatchingTriggerService()
+    audit = AuditService(AuditRepository(db_session))
+
+    service = PaymentUploadService(
+        payment_upload_repository=repo,
+        matching_trigger_service=trigger,
+        audit_service=audit,
+    )
+
+    user_id = uuid4()
+    pre_extracted = "UTR123456789\nAmount received: INR 5000.00"
+
+    with (
+        patch(
+            "src.core.services.pdf_extraction_service.PDFExtractionService.extract_text"
+        ) as mock_extract,
+        patch(
+            "src.core.services.payment_matching_trigger_service.process_payment_matching_task.delay"
+        ) as mock_delay,
+    ):
+        mock_delay.return_value = MagicMock(id="mock-task-id")
+
+        payment_upload = await service.process_payment_upload(
+            file_name="remittance.pdf",
+            raw_text=pre_extracted,
+            uploaded_by=user_id,
+        )
+
+        mock_extract.assert_not_called()
+        assert payment_upload.raw_text == pre_extracted
+        assert payment_upload.status in ("PROCESSING", "MATCHED")
+
+
+async def test_service_process_upload_requires_pdf_or_raw_text(
+    db_session: AsyncSession,
+):
+    """process_payment_upload raises when neither pdf_bytes nor raw_text is supplied."""
+    service = PaymentUploadService(
+        payment_upload_repository=PaymentUploadRepository(db_session),
+        matching_trigger_service=PaymentMatchingTriggerService(),
+        audit_service=AuditService(AuditRepository(db_session)),
+    )
+
+    with pytest.raises(ValueError, match="Either pdf_bytes or raw_text"):
+        await service.process_payment_upload(
+            file_name="missing.pdf",
+            uploaded_by=uuid4(),
+        )
+
+
 async def test_service_process_upload_trigger_failure_rollback(
     db_session: AsyncSession,
 ):
