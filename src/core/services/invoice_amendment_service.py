@@ -105,6 +105,29 @@ class InvoiceAmendmentService:
             )
         return normalized
 
+    async def amend_from_request(
+        self,
+        invoice_id: UUID,
+        request_payload: dict,
+        *,
+        default_created_by: str,
+    ) -> dict:
+        amendment_dict = dict(request_payload)
+        items = amendment_dict.pop("items", [])
+        meta = {
+            "change_reason": amendment_dict.pop("change_reason", None),
+            "change_source": amendment_dict.pop("change_source", "DISPUTE_AMENDMENT"),
+            "dispute_id": amendment_dict.pop("dispute_id", None),
+            "recommendation_id": amendment_dict.pop("recommendation_id", None),
+            "created_by": amendment_dict.pop("created_by", default_created_by),
+        }
+        amendment_dict["items"] = list(items)
+        return await self.amend_invoice(
+            invoice_id,
+            amendment_payload=amendment_dict,
+            **meta,
+        )
+
     async def amend_invoice(
         self,
         invoice_id: UUID,

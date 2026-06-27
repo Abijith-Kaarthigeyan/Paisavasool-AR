@@ -2,11 +2,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from src.api.rest.dependencies import get_payment_repository, get_payment_review_service
+from src.api.rest.dependencies import get_payment_review_service, get_payment_service
 from src.core.exceptions.business_exceptions import ValidationException
 from src.core.security.dependencies import require_roles
+from src.core.services.payment_service import PaymentService
 from src.core.services.review_service import PaymentReviewService
-from src.data.repositories.payment_repository import PaymentRepository
 from src.schemas.auth import RoleName, TokenPayload
 from src.schemas.payment_review import (
     PaymentResponse,
@@ -138,21 +138,19 @@ async def get_payment(
             [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
         )
     ),
-    payment_repo: PaymentRepository = Depends(get_payment_repository),
+    payment_service: PaymentService = Depends(get_payment_service),
 ):
     """Retrieves metadata of a specific payment record.
 
     Args:
         id: UUID of the payment record.
         current_user: Logged-in user context.
-        payment_repo: PaymentRepository instance.
+        payment_service: PaymentService instance.
 
     Returns:
         PaymentResponse details.
     """
-    payment = await payment_repo.get_by_id(id)
-    if not payment:
-        raise HTTPException(status_code=404, detail=f"Payment with ID {id} not found.")
+    payment = await payment_service.get_payment(id)
     return PaymentResponse.model_validate(payment)
 
 
@@ -168,19 +166,8 @@ async def search_payment_by_reference(
             [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
         )
     ),
-    payment_repo: PaymentRepository = Depends(get_payment_repository),
+    payment_service: PaymentService = Depends(get_payment_service),
 ):
     """Retrieves payment metadata by payment reference."""
-    from sqlalchemy import select
-
-    from src.data.models.postgres.payment import Payment
-
-    result = await payment_repo.db.execute(
-        select(Payment)
-        .where(Payment.payment_reference == reference, Payment.is_deleted.is_(False))
-        .order_by(Payment.created_at.desc())
-    )
-    payment = result.scalars().first()
-    if not payment:
-        raise HTTPException(status_code=404, detail="Payment reference not found.")
-    return payment
+    payment = await payment_service.get_payment_by_reference(reference)
+    return PaymentResponse.model_validate(payment)

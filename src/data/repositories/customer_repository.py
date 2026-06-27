@@ -1,10 +1,14 @@
+import re
 from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
+from src.core.services.invoice_status_resolver import InvoiceStatusResolver
 from src.data.models.postgres.customer import Customer
 from src.data.models.postgres.customer_alias import CustomerAlias
+from src.data.models.postgres.invoice import Invoice
 
 
 class CustomerRepository:
@@ -12,8 +16,6 @@ class CustomerRepository:
         self.db = db
 
     async def get_by_id(self, customer_id: UUID) -> Customer | None:
-        from sqlalchemy.orm import selectinload
-
         result = await self.db.execute(
             select(Customer)
             .options(selectinload(Customer.aliases))
@@ -22,8 +24,6 @@ class CustomerRepository:
         return result.scalar_one_or_none()
 
     async def list_all(self, limit: int = 100, offset: int = 0) -> list[Customer]:
-        from sqlalchemy.orm import selectinload
-
         result = await self.db.execute(
             select(Customer)
             .options(selectinload(Customer.aliases))
@@ -100,8 +100,6 @@ class CustomerRepository:
     async def generate_next_customer_code(self) -> str:
         # Find maximum existing customer code format CUST-XXXXXX
         # Retrieve all candidate codes matching CUST-% to parse safely in Python
-        import re
-
         result = await self.db.execute(
             select(Customer.customer_code).where(Customer.customer_code.like("CUST-%"))
         )
@@ -129,11 +127,6 @@ class CustomerRepository:
         Returns:
             A list of Customer entities.
         """
-        from sqlalchemy.orm import selectinload
-
-        from src.core.services.invoice_status_resolver import InvoiceStatusResolver
-        from src.data.models.postgres.invoice import Invoice
-
         query = (
             select(Customer)
             .options(selectinload(Customer.aliases))
@@ -148,3 +141,7 @@ class CustomerRepository:
         )
         result = await self.db.execute(query)
         return list(result.scalars().all())
+
+    async def update_customer(self, customer: Customer) -> Customer:
+        await self.db.flush()
+        return customer

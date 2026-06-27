@@ -7,6 +7,7 @@ from src.core.services.collection_activity_service import CollectionActivityServ
 from src.core.services.reminder_service import ReminderService
 from src.data.models.postgres.collection_case import CollectionCase
 from src.data.repositories.collection_case_repository import CollectionCaseRepository
+from src.data.repositories.invoice_repository import InvoiceRepository
 
 
 class DisputeIntegrationInterface(ABC):
@@ -68,8 +69,6 @@ class DisputeIntegrationService(DisputeIntegrationInterface):
         await self.case_repo.update_collection_case(case)
 
         # Update invoice status to DISPUTED in the database
-        from src.data.repositories.invoice_repository import InvoiceRepository
-
         inv_repo = InvoiceRepository(self.case_repo.db)
         invoice = await inv_repo.get_by_id(invoice_id)
         if invoice:
@@ -106,8 +105,6 @@ class DisputeIntegrationService(DisputeIntegrationInterface):
         await self.case_repo.update_collection_case(case)
 
         # Update invoice status back to its appropriate active state
-        from src.data.repositories.invoice_repository import InvoiceRepository
-
         inv_repo = InvoiceRepository(self.case_repo.db)
         invoice = await inv_repo.get_by_id(invoice_id)
         if invoice:

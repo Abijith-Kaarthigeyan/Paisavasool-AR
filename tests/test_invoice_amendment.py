@@ -9,6 +9,7 @@ from main import app
 from src.core.services.audit_service import AuditService
 from src.core.services.collection_activity_service import CollectionActivityService
 from src.core.services.collection_case_service import CollectionCaseService
+from src.core.services.gmail_send_service import GmailSendService
 from src.core.services.invoice_amendment_service import InvoiceAmendmentService
 from src.core.services.invoice_domain_service import InvoiceDomainService
 from src.core.services.reminder_service import ReminderService
@@ -70,6 +71,7 @@ def build_amendment_service(db: AsyncSession) -> InvoiceAmendmentService:
         history_repo=ReminderHistoryRepository(db),
         activity_service=activity_service,
         audit_service=audit_service,
+        gmail_send_service=GmailSendService(),
     )
     case_service = CollectionCaseService(
         case_repo=case_repo,

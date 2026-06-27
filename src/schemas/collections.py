@@ -103,6 +103,9 @@ class ReminderHistoryResponse(BaseModel):
     scheduled_at: datetime
     sent_to: str
     sent_at: datetime | None
+    gmail_message_id: str | None = None
+    gmail_thread_id: str | None = None
+    rfc_message_id: str | None = None
     created_at: datetime
 
 

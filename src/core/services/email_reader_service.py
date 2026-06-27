@@ -8,11 +8,16 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
 from src.config.settings import Settings
+from src.core.services.audit_service import AuditService
 from src.core.services.email_qualification_service import EmailQualificationService
+from src.core.services.payment_matching_trigger_service import (
+    PaymentMatchingTriggerService,
+)
 from src.core.services.payment_upload_service import (
     SYSTEM_USER_ID,
     PaymentUploadService,
 )
+from src.core.services.pdf_extraction_service import PDFExtractionService
 from src.data.clients.postgres_client import AsyncSessionLocal
 from src.data.repositories.audit_repository import AuditRepository
 from src.data.repositories.payment_upload_repository import PaymentUploadRepository
@@ -119,11 +124,6 @@ class EmailReaderService:
 
         logger.info("Found %d unread emails to process.", len(messages))
 
-        from src.core.services.audit_service import AuditService
-        from src.core.services.payment_matching_trigger_service import (
-            PaymentMatchingTriggerService,
-        )
-
         for msg_info in messages:
             message_id = msg_info["id"]
             file_name = f"EMAIL_{message_id}"
@@ -142,7 +142,7 @@ class EmailReaderService:
                     user_id=SYSTEM_USER_ID,
                     metadata={"message_id": message_id},
                 )
-                await db.commit()
+                await audit_repo.commit()
 
             # 2. Duplicate Protection Check
             async with AsyncSessionLocal() as db:
@@ -154,7 +154,8 @@ class EmailReaderService:
                         message_id,
                         existing.id,
                     )
-                    audit_service = AuditService(AuditRepository(db))
+                    audit_repo = AuditRepository(db)
+                    audit_service = AuditService(audit_repo)
                     await audit_service.log_event(
                         action="PAYMENT_EMAIL_DUPLICATE",
                         entity_type="PaymentEmail",
@@ -162,7 +163,7 @@ class EmailReaderService:
                         user_id=SYSTEM_USER_ID,
                         metadata={"message_id": message_id},
                     )
-                    await db.commit()
+                    await audit_repo.commit()
                     self._mark_as_read(service, message_id)
                     continue
 
@@ -181,7 +182,8 @@ class EmailReaderService:
             except Exception as e:
                 logger.error("Gmail API error fetching email %s: %s", message_id, e)
                 async with AsyncSessionLocal() as db:
-                    audit_service = AuditService(AuditRepository(db))
+                    audit_repo = AuditRepository(db)
+                    audit_service = AuditService(audit_repo)
                     await audit_service.log_event(
                         action="PAYMENT_EMAIL_FAILED",
                         entity_type="PaymentEmail",
@@ -193,7 +195,7 @@ class EmailReaderService:
                             "error": str(e),
                         },
                     )
-                    await db.commit()
+                    await audit_repo.commit()
                 continue
 
             # 4. Extract text content (handles PDF attachments or email body)
@@ -217,7 +219,8 @@ class EmailReaderService:
                     "Email content extraction failed for %s: %s", message_id, e
                 )
                 async with AsyncSessionLocal() as db:
-                    audit_service = AuditService(AuditRepository(db))
+                    audit_repo = AuditRepository(db)
+                    audit_service = AuditService(audit_repo)
                     await audit_service.log_event(
                         action="PAYMENT_EMAIL_FAILED",
                         entity_type="PaymentEmail",
@@ -229,7 +232,7 @@ class EmailReaderService:
                             "error": error_str,
                         },
                     )
-                    await db.commit()
+                    await audit_repo.commit()
                 continue
 
             # 5. Deterministic Email Qualification Check
@@ -244,7 +247,8 @@ class EmailReaderService:
                     "Email %s rejected. Reason: %s.", message_id, rejection_reason
                 )
                 async with AsyncSessionLocal() as db:
-                    audit_service = AuditService(AuditRepository(db))
+                    audit_repo = AuditRepository(db)
+                    audit_service = AuditService(audit_repo)
                     await audit_service.log_event(
                         action="PAYMENT_EMAIL_REJECTED",
                         entity_type="PaymentEmail",
@@ -255,32 +259,33 @@ class EmailReaderService:
                             "message_id": message_id,
                         },
                     )
-                    await db.commit()
+                    await audit_repo.commit()
                 self._mark_as_read(service, message_id)
                 continue
 
             # 6. Process qualified email
             async with AsyncSessionLocal() as db:
+                repo = PaymentUploadRepository(db)
                 try:
-                    repo = PaymentUploadRepository(db)
-                    audit_service = AuditService(AuditRepository(db))
-                    trigger_service = PaymentMatchingTriggerService()
+                    audit_repo = AuditRepository(db)
+                    audit_service = AuditService(audit_repo)
+                    trigger_service = PaymentMatchingTriggerService(
+                        payment_upload_repository=repo,
+                        audit_service=audit_service,
+                    )
                     upload_service = PaymentUploadService(
                         payment_upload_repository=repo,
                         matching_trigger_service=trigger_service,
                         audit_service=audit_service,
                     )
 
-                    # Ingest payment upload record & trigger matching workflow
-                    # (logs PAYMENT_EMAIL_QUALIFIED & PATENT_EMAIL_PROCESSED internally)
                     await upload_service.create_upload(
                         raw_text=raw_text,
                         file_name=file_name,
                         uploaded_by=SYSTEM_USER_ID,
                     )
 
-                    # Commit transaction if successful
-                    await db.commit()
+                    await repo.commit()
 
                     # Mark email as read in Gmail only after successful DB commit
                     self._mark_as_read(service, message_id)
@@ -289,8 +294,7 @@ class EmailReaderService:
                     )
 
                 except Exception as e:
-                    # Rollback database transaction for this message
-                    await db.rollback()
+                    await repo.rollback()
                     error_str = str(e)
 
                     reason = "UPLOAD_CREATION_FAILED"
@@ -305,7 +309,8 @@ class EmailReaderService:
 
                     # Log failure in a separate database session
                     async with AsyncSessionLocal() as fail_db:
-                        fail_audit_service = AuditService(AuditRepository(fail_db))
+                        fail_audit_repo = AuditRepository(fail_db)
+                        fail_audit_service = AuditService(fail_audit_repo)
                         await fail_audit_service.log_event(
                             action="PAYMENT_EMAIL_FAILED",
                             entity_type="PaymentEmail",
@@ -317,7 +322,7 @@ class EmailReaderService:
                                 "error": error_str,
                             },
                         )
-                        await fail_db.commit()
+                        await fail_audit_repo.commit()
 
     def _extract_email_content(self, service, msg: dict) -> tuple[str, bool]:
         """Extracts plain text content from the email body or its PDF attachments.
@@ -407,10 +412,6 @@ class EmailReaderService:
 
                     if att_data:
                         pdf_bytes = base64.urlsafe_b64decode(att_data.encode("UTF-8"))
-                        from src.core.services.pdf_extraction_service import (
-                            PDFExtractionService,
-                        )
-
                         try:
                             pdf_text = PDFExtractionService.extract_text(pdf_bytes)
                         except Exception as e:

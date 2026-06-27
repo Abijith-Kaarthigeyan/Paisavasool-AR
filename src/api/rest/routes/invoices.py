@@ -1,27 +1,11 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.rest.collections_dependencies import (
-    get_audit_service,
-    get_collection_activity_service,
-    get_collection_case_repository,
-    get_collection_case_service,
-)
-from src.core.exceptions.business_exceptions import InvoiceNotFoundException
+from src.api.rest.dependencies import get_invoice_amendment_service, get_invoice_service
 from src.core.security.dependencies import require_roles
-from src.core.services.audit_service import AuditService
-from src.core.services.collection_activity_service import CollectionActivityService
-from src.core.services.collection_case_service import CollectionCaseService
 from src.core.services.invoice_amendment_service import InvoiceAmendmentService
-from src.data.clients.postgres_client import get_async_db
-from src.data.repositories.aging_snapshot_repository import AgingSnapshotRepository
-from src.data.repositories.collection_case_repository import CollectionCaseRepository
-from src.data.repositories.customer_credit_repository import CustomerCreditRepository
-from src.data.repositories.invoice_repository import InvoiceRepository
-from src.data.repositories.invoice_version_repository import InvoiceVersionRepository
-from src.data.repositories.payment_match_repository import PaymentMatchRepository
+from src.core.services.invoice_service import InvoiceService
 from src.schemas.auth import RoleName, TokenPayload
 from src.schemas.invoice import (
     InvoiceAmendRequest,
@@ -37,28 +21,6 @@ from src.schemas.invoice import (
 router = APIRouter(prefix="/invoices", tags=["Invoice Management"])
 
 
-def get_invoice_amendment_service(
-    db: AsyncSession = Depends(get_async_db),
-    case_repo: CollectionCaseRepository = Depends(get_collection_case_repository),
-    case_service: CollectionCaseService = Depends(get_collection_case_service),
-    activity_service: CollectionActivityService = Depends(
-        get_collection_activity_service
-    ),
-    audit_service: AuditService = Depends(get_audit_service),
-) -> InvoiceAmendmentService:
-    return InvoiceAmendmentService(
-        invoice_repository=InvoiceRepository(db),
-        invoice_version_repository=InvoiceVersionRepository(db),
-        payment_match_repository=PaymentMatchRepository(db),
-        collection_case_repository=case_repo,
-        collection_case_service=case_service,
-        collection_activity_service=activity_service,
-        aging_snapshot_repository=AgingSnapshotRepository(db),
-        customer_credit_repository=CustomerCreditRepository(db),
-        audit_service=audit_service,
-    )
-
-
 @router.get("", response_model=InvoiceListResponse)
 async def list_invoices(
     customer_id: UUID | None = Query(
@@ -72,11 +34,10 @@ async def list_invoices(
             [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
         )
     ),
-    db: AsyncSession = Depends(get_async_db),
+    invoice_service: InvoiceService = Depends(get_invoice_service),
 ):
     """Retrieves a paginated list of invoices, with optional customer and status filters."""
-    invoice_repo = InvoiceRepository(db)
-    invoices = await invoice_repo.list_invoices(
+    invoices = await invoice_service.list_invoices(
         customer_id=customer_id,
         status=status,
         limit=limit,
@@ -95,14 +56,10 @@ async def get_invoice(
             [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
         )
     ),
-    db: AsyncSession = Depends(get_async_db),
+    invoice_service: InvoiceService = Depends(get_invoice_service),
 ):
     """Fetches details of a specific invoice by its ID."""
-    invoice_repo = InvoiceRepository(db)
-    invoice = await invoice_repo.get_by_id(id)
-    if not invoice:
-        raise InvoiceNotFoundException(f"Invoice with ID {id} not found.")
-    return invoice
+    return await invoice_service.get_invoice(id)
 
 
 @router.get("/{id}/items", response_model=list[InvoiceItemResponse])
@@ -113,14 +70,10 @@ async def get_invoice_items(
             [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
         )
     ),
-    db: AsyncSession = Depends(get_async_db),
+    invoice_service: InvoiceService = Depends(get_invoice_service),
 ):
     """Fetches all line items associated with a specific invoice."""
-    invoice_repo = InvoiceRepository(db)
-    invoice = await invoice_repo.get_by_id(id)
-    if not invoice:
-        raise InvoiceNotFoundException(f"Invoice with ID {id} not found.")
-    items = await invoice_repo.get_invoice_items(id)
+    items = await invoice_service.get_invoice_items(id)
     return [InvoiceItemResponse.model_validate(item) for item in items]
 
 
@@ -136,20 +89,10 @@ async def amend_invoice(
     amendment_service: InvoiceAmendmentService = Depends(get_invoice_amendment_service),
 ):
     """Applies an invoice amendment, creating a version snapshot and recalculating balances."""
-    amendment_dict = payload.model_dump()
-    items = amendment_dict.pop("items", [])
-    meta = {
-        "change_reason": amendment_dict.pop("change_reason", None),
-        "change_source": amendment_dict.pop("change_source", "DISPUTE_AMENDMENT"),
-        "dispute_id": amendment_dict.pop("dispute_id", None),
-        "recommendation_id": amendment_dict.pop("recommendation_id", None),
-        "created_by": amendment_dict.pop("created_by", current_user.email),
-    }
-    amendment_dict["items"] = list(items)
-    result = await amendment_service.amend_invoice(
+    result = await amendment_service.amend_from_request(
         id,
-        amendment_payload=amendment_dict,
-        **meta,
+        payload.model_dump(),
+        default_created_by=current_user.email,
     )
     return InvoiceAmendResponse(
         invoice_id=UUID(result["invoice_id"]),

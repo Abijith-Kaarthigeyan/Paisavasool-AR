@@ -3,10 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, File, UploadFile
 
 from src.api.rest.dependencies import get_batch_service
-from src.core.exceptions.business_exceptions import (
-    BatchNotFoundException,
-    ValidationException,
-)
+from src.core.exceptions.business_exceptions import ValidationException
 from src.core.security.dependencies import require_roles
 from src.core.services.batch_service import BatchService
 from src.schemas.auth import RoleName, TokenPayload
@@ -101,10 +98,7 @@ async def get_batch_status(
     batch_service: BatchService = Depends(get_batch_service),
 ):
     """Queries the status and metrics of a specific upload batch."""
-    batch = await batch_service.batch_repository.get_by_id(id)
-    if not batch:
-        raise BatchNotFoundException(f"Batch with ID {id} not found.")
-    return batch
+    return await batch_service.get_batch_by_id(id)
 
 
 @router.get("/batches/{id}/invoices", response_model=InvoiceListResponse)
@@ -114,10 +108,7 @@ async def get_batch_invoices(
     batch_service: BatchService = Depends(get_batch_service),
 ):
     """Lists all successfully imported invoices for a specific upload batch."""
-    batch = await batch_service.batch_repository.get_by_id(id)
-    if not batch:
-        raise BatchNotFoundException(f"Batch with ID {id} not found.")
-    invoices = await batch_service.batch_repository.get_batch_invoices(id)
+    invoices = await batch_service.get_batch_invoices(id)
     return InvoiceListResponse(
         invoices=[InvoiceResponse.model_validate(inv) for inv in invoices]
     )

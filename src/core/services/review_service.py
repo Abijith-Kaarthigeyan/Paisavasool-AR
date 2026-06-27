@@ -1,7 +1,10 @@
 from uuid import UUID
 
+from rapidfuzz import fuzz
+
 from src.core.exceptions.business_exceptions import ValidationException
 from src.core.services.audit_service import AuditService
+from src.core.services.normalization_service import NormalizationService
 from src.core.services.settlement_service import SettlementService
 from src.data.models.postgres.payment_review_queue import PaymentReviewQueue
 from src.data.models.postgres.review_queue import ReviewQueue
@@ -124,9 +127,6 @@ class PaymentReviewService:
         if self.customer_repository:
             # Query all active customers to rank using fuzzy logic
             customers = await self.customer_repository.list_all(limit=1000)
-            from rapidfuzz import fuzz
-
-            from src.core.services.normalization_service import NormalizationService
 
             # Pre-normalize customer candidates for efficiency
             candidate_list = []

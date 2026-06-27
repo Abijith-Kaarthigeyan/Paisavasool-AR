@@ -1,17 +1,12 @@
 import base64
-import json
-import os
 import uuid
 from typing import Any
 
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
-from googleapiclient.discovery import build
-
-from src.config.settings import settings
+from src.background.tasks.email_tasks import retry_dispute_case_creation_task
 from src.core.services.audit_service import AuditService
 from src.core.services.email_classification_agent import EmailIntakeClassificationAgent
 from src.core.services.email_header_utils import extract_thread_metadata
+from src.core.services.gmail_client import get_gmail_service
 from src.core.services.pdf_extraction_service import PDFExtractionService
 from src.core.services.raw_content_builder import RawContentBuilder
 from src.core.services.routing_service import SYSTEM_USER_ID, RoutingService
@@ -21,12 +16,6 @@ from src.data.repositories.email_intake_repository import EmailIntakeRepository
 from src.observability.logging.logger import logger
 from src.observability.metrics import metrics_manager
 
-SCOPES = [
-    "https://www.googleapis.com/auth/gmail.readonly",
-    "https://www.googleapis.com/auth/gmail.send",
-    "https://www.googleapis.com/auth/gmail.modify",
-]
-
 
 class EmailIntakeService:
     """Service responsible for coordinates email retrieval, content extraction, classification, and routing."""
@@ -35,55 +24,22 @@ class EmailIntakeService:
         self,
         classification_agent: EmailIntakeClassificationAgent,
         routing_service: RoutingService,
+        intake_repository: EmailIntakeRepository | None = None,
     ) -> None:
         """Initializes the email intake service.
 
         Args:
             classification_agent: Agent to classify email category.
             routing_service: Service to route classified emails.
+            intake_repository: Optional repository for intake query operations.
         """
         self.classification_agent = classification_agent
         self.routing_service = routing_service
+        self.intake_repository = intake_repository
 
     def _get_gmail_service(self) -> Any:
-        """Builds and returns the Gmail API client.
-
-        Handles credentials loading, validation, and refresh using the Desktop OAuth setup.
-        """
-        creds = None
-        token_path = settings.GMAIL_TOKEN_PATH
-
-        if token_path and os.path.exists(token_path):
-            try:
-                creds = Credentials.from_authorized_user_file(token_path, SCOPES)
-            except Exception as e:
-                logger.error(
-                    "Failed to load Gmail credentials token from path %s: %s",
-                    token_path,
-                    e,
-                )
-
-        if (not creds or not creds.valid) and settings.GMAIL_TOKEN_JSON:
-            try:
-                token_data = json.loads(settings.GMAIL_TOKEN_JSON)
-                creds = Credentials.from_authorized_user_info(token_data, SCOPES)
-            except Exception as e:
-                logger.error("Failed to load credentials from GMAIL_TOKEN_JSON: %s", e)
-
-        if creds and creds.expired and creds.refresh_token:
-            try:
-                creds.refresh(Request())
-                if token_path:
-                    with open(token_path, "w") as token_file:
-                        token_file.write(creds.to_json())
-            except Exception as e:
-                logger.error("Failed to refresh Gmail API credentials: %s", e)
-
-        if not creds or not creds.valid:
-            logger.error("Gmail credentials are missing, expired, or invalid.")
-            raise ValueError("Gmail credentials not available.")
-
-        return build("gmail", "v1", credentials=creds)
+        """Builds and returns the Gmail API client."""
+        return get_gmail_service()
 
     async def process_unread_emails(self) -> None:
         """Connects to Gmail, scans for unread emails, classifies, and routes them.
@@ -130,7 +86,7 @@ class EmailIntakeService:
                         user_id=SYSTEM_USER_ID,
                         metadata={"message_id": message_id},
                     )
-                    await db.commit()
+                    await intake_repo.commit()
                     self._mark_as_read(service, message_id)
                     continue
 
@@ -163,7 +119,8 @@ class EmailIntakeService:
 
             # Log received event
             async with AsyncSessionLocal() as db:
-                audit_service = AuditService(AuditRepository(db))
+                audit_repo = AuditRepository(db)
+                audit_service = AuditService(audit_repo)
                 await audit_service.log_event(
                     action="EMAIL_RECEIVED",
                     entity_type="EmailIntake",
@@ -175,7 +132,7 @@ class EmailIntakeService:
                         "sender": sender,
                     },
                 )
-                await db.commit()
+                await audit_repo.commit()
 
             # 3. Extract text content (body and PDF attachments)
             try:
@@ -190,7 +147,8 @@ class EmailIntakeService:
                     "Failed to extract content for email %s: %s", message_id, e
                 )
                 async with AsyncSessionLocal() as db:
-                    audit_service = AuditService(AuditRepository(db))
+                    audit_repo = AuditRepository(db)
+                    audit_service = AuditService(audit_repo)
                     await audit_service.log_event(
                         action="EMAIL_FAILED",
                         entity_type="EmailIntake",
@@ -201,14 +159,12 @@ class EmailIntakeService:
                             "error": f"Extraction failed: {str(e)}",
                         },
                     )
-                    await db.commit()
+                    await audit_repo.commit()
                 continue
 
             # 4. Process intake, classification, and routing in separate transaction
             async with AsyncSessionLocal() as db:
                 intake_repo = EmailIntakeRepository(db)
-                audit_service = AuditService(AuditRepository(db))
-                self.routing_service.audit_service = audit_service
 
                 # Create intake record in DB
                 intake = await intake_repo.create_intake(
@@ -223,7 +179,9 @@ class EmailIntakeService:
                     email_references=thread_meta.get("email_references"),
                 )
                 intake_id = intake.id  # Save primitive ID immediately before commit
-                await db.commit()  # commit immediately to reserve the message_id
+                await (
+                    intake_repo.commit()
+                )  # commit immediately to reserve the message_id
 
             # Update metrics
             metrics_manager.increment("emails_processed_total")
@@ -232,13 +190,7 @@ class EmailIntakeService:
             async with AsyncSessionLocal() as db:
                 intake_repo = EmailIntakeRepository(db)
                 audit_service = AuditService(AuditRepository(db))
-                self.routing_service.audit_service = audit_service
-
-                # Bind routing service's database layers to the active transaction session
-                self.routing_service.payment_upload_service.payment_upload_repository.db = db
-                self.routing_service.payment_upload_service.audit_service = (
-                    audit_service
-                )
+                self.routing_service.bind_transaction_context(db, audit_service)
 
                 # Reload intake record bound to the session using the saved primitive ID
                 intake = await intake_repo.get_by_id(intake_id)
@@ -266,7 +218,7 @@ class EmailIntakeService:
                     # 6. Routing
                     await self.routing_service.route_email(intake)
                     await intake_repo.update_intake(intake)
-                    await db.commit()
+                    await intake_repo.commit()
 
                     # Mark read in Gmail on successful route/commit
                     self._mark_as_read(service, message_id)
@@ -276,8 +228,7 @@ class EmailIntakeService:
                     )
 
                 except Exception as route_err:
-                    # If routing failed (e.g. Dispute Service offline), check if it's a dispute failure
-                    await db.rollback()
+                    await intake_repo.rollback()
                     logger.warning(
                         "Routing failed for email %s: %s. Initiating retry task queue.",
                         message_id,
@@ -294,14 +245,10 @@ class EmailIntakeService:
                                 f"Routing error: {str(route_err)}"
                             )
                             await fail_repo.update_intake(fail_intake)
-                            await fail_db.commit()
+                            await fail_repo.commit()
 
                             # If it was a Dispute Service failure, trigger asynchronous Celery retry task
                             if fail_intake.classification == "DISPUTE":
-                                from src.background.tasks.email_tasks import (
-                                    retry_dispute_case_creation_task,
-                                )
-
                                 retry_dispute_case_creation_task.delay(str(intake_id))
                                 logger.info(
                                     "Queued async Celery retry task for failed dispute intake: %s",
@@ -429,3 +376,12 @@ class EmailIntakeService:
             logger.info("Marked Gmail message %s as read.", message_id)
         except Exception as e:
             logger.error("Failed to mark Gmail message %s as read: %s", message_id, e)
+
+    async def list_manual_review(self, *, limit: int = 100, offset: int = 0) -> list:
+        if self.intake_repository is None:
+            raise RuntimeError(
+                "EmailIntakeRepository is required for query operations."
+            )
+        return await self.intake_repository.list_manual_review(
+            limit=limit, offset=offset
+        )

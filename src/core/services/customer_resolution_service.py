@@ -47,7 +47,7 @@ class CustomerResolutionService:
                 cust.billing_address = billing_address
                 updated = True
             if updated:
-                await self.customer_repository.db.flush()
+                await self.customer_repository.update_customer(cust)
                 logger.info(
                     "Updated blank contact fields for customer: %s", cust.customer_name
                 )

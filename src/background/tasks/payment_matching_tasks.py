@@ -1,6 +1,8 @@
 import asyncio
+import concurrent.futures
 import time
 from collections.abc import Coroutine
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -8,8 +10,6 @@ import redis
 from celery import Task
 
 from src.config.settings import settings
-
-# Workflow and state
 from src.control.agents.orchestrator_agent import (
     PaymentMatchingState,
     PaymentMatchingWorkflow,
@@ -21,14 +21,10 @@ from src.core.services.confidence_service import ConfidenceService
 from src.core.services.fuzzy_matching_service import FuzzyMatchingService
 from src.core.services.invoice_domain_service import InvoiceDomainService
 from src.core.services.matching_service import MatchingService
-
-# Services
 from src.core.services.payment_creation_service import PaymentCreationService
 from src.core.services.review_service import PaymentReviewService
 from src.core.services.settlement_service import SettlementService
-
-# Database clients
-from src.data.clients.postgres_client import AsyncSessionLocal
+from src.data.clients.postgres_client import AsyncSessionLocal, engine
 from src.data.repositories.audit_repository import AuditRepository
 from src.data.repositories.customer_alias_repository import CustomerAliasRepository
 from src.data.repositories.customer_credit_repository import CustomerCreditRepository
@@ -42,8 +38,6 @@ from src.data.repositories.payment_repository import PaymentRepository
 from src.data.repositories.payment_review_queue_repository import (
     PaymentReviewQueueRepository,
 )
-
-# Repositories
 from src.data.repositories.payment_upload_repository import PaymentUploadRepository
 from src.infrastructure.celery.celery_app import celery_app
 from src.observability.logging.logger import logger
@@ -105,7 +99,6 @@ async def run_matching_workflow_async(payment_upload_id: UUID) -> None:
             invoice_domain_service = InvoiceDomainService(invoice_repo)
             audit_service = AuditService(audit_repo)
             settlement_service = SettlementService(
-                db=db,
                 payment_repository=payment_repo,
                 invoice_repository=invoice_repo,
                 payment_match_repository=payment_match_repo,
@@ -163,8 +156,6 @@ async def run_matching_workflow_async(payment_upload_id: UUID) -> None:
             await db.rollback()
             raise e
         finally:
-            from src.data.clients.postgres_client import engine
-
             await engine.dispose()
 
 
@@ -200,8 +191,6 @@ async def handle_task_failure_async(payment_upload_id: UUID, error_msg: str) -> 
             )
             raise e
         finally:
-            from src.data.clients.postgres_client import engine
-
             await engine.dispose()
 
 
@@ -213,8 +202,6 @@ def _run_async(coro: Coroutine[Any, Any, Any]) -> Any:
         loop = None
 
     if loop and loop.is_running():
-        import concurrent.futures
-
         with concurrent.futures.ThreadPoolExecutor() as executor:
             future = executor.submit(asyncio.run, coro)
             return future.result()
@@ -307,22 +294,11 @@ def process_payment_matching_task(self: Task, payment_upload_id: str) -> None:
 
 async def requeue_stuck_payment_uploads(older_than_minutes: int = 30) -> int:
     """Finds stuck payment uploads in PROCESSING status and requeues them."""
-    from datetime import UTC, datetime, timedelta
-
-    from sqlalchemy import select
-
-    from src.data.models.postgres.payment_upload import PaymentUpload
-
     cutoff_time = datetime.now(UTC) - timedelta(minutes=older_than_minutes)
 
     async with AsyncSessionLocal() as db:
-        query = select(PaymentUpload).where(
-            PaymentUpload.status == "PROCESSING",
-            PaymentUpload.processing_started_at <= cutoff_time,
-            PaymentUpload.is_deleted.is_(False),
-        )
-        result = await db.execute(query)
-        stuck_uploads = result.scalars().all()
+        upload_repo = PaymentUploadRepository(db)
+        stuck_uploads = await upload_repo.list_stuck_processing(cutoff_time)
 
         count = 0
         for upload in stuck_uploads:

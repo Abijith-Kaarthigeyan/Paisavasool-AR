@@ -1,12 +1,14 @@
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.data.models.postgres.payment_upload import PaymentUpload
+from src.data.repositories.session_mixin import SessionMixin
 
 
-class PaymentUploadRepository:
+class PaymentUploadRepository(SessionMixin):
     """Repository class for managing database operations on the PaymentUpload entity."""
 
     def __init__(self, db: AsyncSession):
@@ -116,3 +118,14 @@ class PaymentUploadRepository:
         """
         await self.db.flush()
         return payment_upload
+
+    async def list_stuck_processing(self, cutoff_time: datetime) -> list[PaymentUpload]:
+        """Lists processing uploads that started before the cutoff time."""
+        result = await self.db.execute(
+            select(PaymentUpload).where(
+                PaymentUpload.status == "PROCESSING",
+                PaymentUpload.processing_started_at <= cutoff_time,
+                PaymentUpload.is_deleted.is_(False),
+            )
+        )
+        return list(result.scalars().all())

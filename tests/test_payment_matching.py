@@ -339,7 +339,6 @@ async def test_greedy_priority_settlement(db_session: AsyncSession, seed_data):
     audit_service = AuditService(audit_repo)
 
     settlement = SettlementService(
-        db=db_session,
         payment_repository=payment_repo,
         invoice_repository=invoice_repo,
         payment_match_repository=payment_match_repo,
@@ -407,7 +406,6 @@ async def test_overpayment_generates_customer_credit(
     audit_service = AuditService(audit_repo)
 
     settlement = SettlementService(
-        db=db_session,
         payment_repository=payment_repo,
         invoice_repository=invoice_repo,
         payment_match_repository=payment_match_repo,
@@ -679,7 +677,6 @@ async def test_workflow_extracts_and_stores_payment_reference(db_session: AsyncS
     invoice_domain_service = InvoiceDomainService(invoice_repo)
     audit_service = AuditService(audit_repo)
     settlement_service = SettlementService(
-        db=db_session,
         payment_repository=payment_repo,
         invoice_repository=invoice_repo,
         payment_match_repository=payment_match_repo,

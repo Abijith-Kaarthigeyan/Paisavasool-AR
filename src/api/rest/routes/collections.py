@@ -3,30 +3,24 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends
 
-# DI Dependencies
 from src.api.rest.collections_dependencies import (
     get_collection_activity_service,
-    get_collection_case_repository,
+    get_collection_analytics_service,
     get_collection_case_service,
     get_dispute_integration_service,
     get_escalation_service,
-    get_payment_promise_repository,
     get_payment_promise_service,
-    get_reminder_history_repository,
+    get_reminder_service,
 )
-from src.core.exceptions.business_exceptions import ForbiddenException
 from src.core.security.dependencies import require_roles
 from src.core.services.collection_activity_service import CollectionActivityService
+from src.core.services.collection_analytics_service import CollectionAnalyticsService
 from src.core.services.collection_case_service import CollectionCaseService
 from src.core.services.dispute_integration import DisputeIntegrationService
 from src.core.services.escalation_service import EscalationService
 from src.core.services.payment_promise_service import PaymentPromiseService
-from src.data.repositories.collection_case_repository import CollectionCaseRepository
-from src.data.repositories.payment_promise_repository import PaymentPromiseRepository
-from src.data.repositories.reminder_history_repository import ReminderHistoryRepository
+from src.core.services.reminder_service import ReminderService
 from src.schemas.auth import RoleName, TokenPayload
-
-# Schemas
 from src.schemas.collections import (
     AgingSummaryResponse,
     CollectionActivityCreate,
@@ -48,12 +42,10 @@ async def get_collections(
     current_user: TokenPayload = Depends(
         require_roles([RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE])
     ),
-    case_repo: CollectionCaseRepository = Depends(get_collection_case_repository),
+    case_service: CollectionCaseService = Depends(get_collection_case_service),
 ):
     """List collection cases according to role permissions."""
-    if current_user.role == RoleName.FINANCE_ASSOCIATE:
-        return await case_repo.list_by_assigned_associate(current_user.sub)
-    return await case_repo.list_all()
+    return await case_service.list_cases_for_user(current_user.role, current_user.sub)
 
 
 @router.get("/open", response_model=list[CollectionCaseResponse])
@@ -61,21 +53,21 @@ async def get_open_collections(
     current_user: TokenPayload = Depends(
         require_roles([RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE])
     ),
-    case_repo: CollectionCaseRepository = Depends(get_collection_case_repository),
+    case_service: CollectionCaseService = Depends(get_collection_case_service),
 ):
     """List active collection cases."""
-    if current_user.role == RoleName.FINANCE_ASSOCIATE:
-        return await case_repo.list_by_assigned_associate(current_user.sub)
-    return await case_repo.list_all_active()
+    return await case_service.list_open_cases_for_user(
+        current_user.role, current_user.sub
+    )
 
 
 @router.get("/escalated", response_model=list[CollectionCaseResponse])
 async def get_escalated_collections(
     current_user: TokenPayload = Depends(require_roles([RoleName.FINANCE_MANAGER])),
-    case_repo: CollectionCaseRepository = Depends(get_collection_case_repository),
+    case_service: CollectionCaseService = Depends(get_collection_case_service),
 ):
     """List escalated cases (Managers only)."""
-    return await case_repo.list_escalated()
+    return await case_service.list_escalated_cases()
 
 
 @router.get("/assigned/me", response_model=list[CollectionCaseResponse])
@@ -83,10 +75,10 @@ async def get_my_collections(
     current_user: TokenPayload = Depends(
         require_roles([RoleName.FINANCE_ASSOCIATE, RoleName.FINANCE_MANAGER])
     ),
-    case_repo: CollectionCaseRepository = Depends(get_collection_case_repository),
+    case_service: CollectionCaseService = Depends(get_collection_case_service),
 ):
     """List cases assigned to the authenticated user."""
-    return await case_repo.list_by_assigned_associate(current_user.sub)
+    return await case_service.list_assigned_cases(current_user.sub)
 
 
 @router.get("/broken-promises", response_model=list[CollectionCaseResponse])
@@ -94,10 +86,10 @@ async def get_broken_promises(
     current_user: TokenPayload = Depends(
         require_roles([RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE])
     ),
-    case_repo: CollectionCaseRepository = Depends(get_collection_case_repository),
+    case_service: CollectionCaseService = Depends(get_collection_case_service),
 ):
     """List cases with broken promises."""
-    return await case_repo.list_broken_promises()
+    return await case_service.list_broken_promises()
 
 
 @router.get("/aging-summary", response_model=AgingSummaryResponse)
@@ -105,19 +97,12 @@ async def get_collections_aging_summary(
     current_user: TokenPayload = Depends(
         require_roles([RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE])
     ),
-    case_repo: CollectionCaseRepository = Depends(get_collection_case_repository),
+    analytics_service: CollectionAnalyticsService = Depends(
+        get_collection_analytics_service
+    ),
 ):
     """Get aging buckets summary."""
-    summary = await case_repo.get_aging_summary()
-    total = sum(summary.values())
-    return AgingSummaryResponse(
-        outstanding_amount=total,
-        CURRENT=summary.get("CURRENT", 0.0),
-        **{"0-30": summary.get("0-30", 0.0)},
-        **{"31-60": summary.get("31-60", 0.0)},
-        **{"61-90": summary.get("61-90", 0.0)},
-        **{"90_PLUS": summary.get("90_PLUS", 0.0)},
-    )
+    return await analytics_service.get_aging_summary()
 
 
 @router.get("/{id}", response_model=CollectionCaseDetailResponse)
@@ -130,11 +115,7 @@ async def get_collection_by_id(
 ):
     """Fetch collection case by ID with access verification."""
     case = await case_service.get_case_by_id(id)
-    if (
-        current_user.role == RoleName.FINANCE_ASSOCIATE
-        and case.assigned_to != current_user.sub
-    ):
-        raise ForbiddenException("Access to this collection case is denied.")
+    case_service.verify_associate_access(case, current_user.role, current_user.sub)
     return case
 
 
@@ -178,11 +159,7 @@ async def create_collection_activity(
 ):
     """Add manual activity for a collection case."""
     case = await case_service.get_case_by_id(id)
-    if (
-        current_user.role == RoleName.FINANCE_ASSOCIATE
-        and case.assigned_to != current_user.sub
-    ):
-        raise ForbiddenException("Access denied.")
+    case_service.verify_associate_access(case, current_user.role, current_user.sub)
 
     return await activity_service.create_activity(
         collection_case_id=id,
@@ -204,11 +181,7 @@ async def create_payment_promise(
 ):
     """Create a promise to pay commitment."""
     case = await case_service.get_case_by_id(id)
-    if (
-        current_user.role == RoleName.FINANCE_ASSOCIATE
-        and case.assigned_to != current_user.sub
-    ):
-        raise ForbiddenException("Access denied.")
+    case_service.verify_associate_access(case, current_user.role, current_user.sub)
 
     return await promise_service.create_promise(
         collection_case_id=id,
@@ -286,8 +259,6 @@ async def resolve_dispute_endpoint(
     return await dispute_service.resolve_dispute(invoice_id, datetime.now())
 
 
-# Promises & Reminders routes (not nested directly under collections id)
-
 router_promises = APIRouter(prefix="/promises", tags=["Promises"])
 
 
@@ -296,10 +267,10 @@ async def list_promises(
     current_user: TokenPayload = Depends(
         require_roles([RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE])
     ),
-    promise_repo: PaymentPromiseRepository = Depends(get_payment_promise_repository),
+    promise_service: PaymentPromiseService = Depends(get_payment_promise_service),
 ):
     """List all payment promises."""
-    return await promise_repo.list_all()
+    return await promise_service.list_all_promises()
 
 
 @router_promises.get("/{id}", response_model=PaymentPromiseResponse)
@@ -308,10 +279,10 @@ async def get_promise_by_id(
     current_user: TokenPayload = Depends(
         require_roles([RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE])
     ),
-    promise_repo: PaymentPromiseRepository = Depends(get_payment_promise_repository),
+    promise_service: PaymentPromiseService = Depends(get_payment_promise_service),
 ):
     """Fetch payment promise details by ID."""
-    return await promise_repo.get_by_id(id)
+    return await promise_service.get_promise_by_id(id)
 
 
 router_reminders = APIRouter(prefix="/reminders", tags=["Reminders"])
@@ -322,7 +293,7 @@ async def list_reminders_history(
     current_user: TokenPayload = Depends(
         require_roles([RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE])
     ),
-    history_repo: ReminderHistoryRepository = Depends(get_reminder_history_repository),
+    reminder_service: ReminderService = Depends(get_reminder_service),
 ):
     """List all sent and pending reminders history."""
-    return await history_repo.list_all()
+    return await reminder_service.list_reminder_history()

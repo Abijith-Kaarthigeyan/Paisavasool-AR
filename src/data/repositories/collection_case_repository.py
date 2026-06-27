@@ -6,10 +6,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
 from src.data.models.postgres.collection_case import CollectionCase
+from src.data.models.postgres.invoice import Invoice
 from src.data.models.postgres.payment_promise import PaymentPromise
+from src.data.repositories.session_mixin import SessionMixin
 
 
-class CollectionCaseRepository:
+class CollectionCaseRepository(SessionMixin):
     """Repository class for DB access to CollectionCase."""
 
     def __init__(self, db: AsyncSession):
@@ -235,6 +237,38 @@ class CollectionCaseRepository:
         )
         return list(result.scalars().all())
 
+    async def list_open_or_in_progress(self) -> list[CollectionCase]:
+        """Lists collection cases in OPEN or IN_PROGRESS status."""
+        result = await self.db.execute(
+            select(CollectionCase).where(
+                CollectionCase.status.in_(["OPEN", "IN_PROGRESS"]),
+                CollectionCase.is_deleted.is_(False),
+            )
+        )
+        return list(result.scalars().all())
+
+    async def list_non_closed_with_invoice(self) -> list[CollectionCase]:
+        """Lists non-closed collection cases with invoice data loaded."""
+        result = await self.db.execute(
+            select(CollectionCase)
+            .options(joinedload(CollectionCase.invoice))
+            .where(
+                CollectionCase.status != "CLOSED",
+                CollectionCase.is_deleted.is_(False),
+            )
+        )
+        return list(result.scalars().all())
+
+    async def list_for_reminder_generation(self) -> list[CollectionCase]:
+        """Lists collection cases eligible for reminder generation."""
+        result = await self.db.execute(
+            select(CollectionCase).where(
+                CollectionCase.status.in_(["OPEN", "IN_PROGRESS", "ESCALATED"]),
+                CollectionCase.is_deleted.is_(False),
+            )
+        )
+        return list(result.scalars().all())
+
     async def get_aging_summary(self) -> dict[str, float]:
         """Sum outstanding amounts for open collection cases grouped by aging bucket."""
         summary = {
@@ -292,8 +326,6 @@ class CollectionCaseRepository:
         broken_count = res_broken.scalar() or 0
 
         # Total outstanding contacted & current outstanding
-        from src.data.models.postgres.invoice import Invoice
-
         query_amounts = (
             select(
                 func.sum(CollectionCase.outstanding_amount_snapshot),

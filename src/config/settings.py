@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     GMAIL_TOKEN_PATH: str = "token.json"
     EMAIL_POLLING_INTERVAL_SECONDS: int = 300
     EMAIL_POLLING_ENABLED: bool = False
+    EMAIL_SEND_ENABLED: bool = False
+    GMAIL_SENDER_EMAIL: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

@@ -8,9 +8,10 @@ from src.data.models.postgres.invoice import Invoice
 from src.data.models.postgres.invoice_extraction_result import InvoiceExtractionResult
 from src.data.models.postgres.invoice_upload_batch import InvoiceUploadBatch
 from src.data.models.postgres.invoice_upload_file import InvoiceUploadFile
+from src.data.repositories.session_mixin import SessionMixin
 
 
-class BatchRepository:
+class BatchRepository(SessionMixin):
     def __init__(self, db: AsyncSession):
         self.db = db
 
@@ -81,8 +82,6 @@ class BatchRepository:
         return list(result.scalars().all())
 
     async def get_batch_invoices(self, batch_id: UUID) -> list[Invoice]:
-        from sqlalchemy.orm import joinedload
-
         result = await self.db.execute(
             select(Invoice)
             .options(joinedload(Invoice.customer))

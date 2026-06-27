@@ -198,9 +198,12 @@ async def test_repository_list_and_soft_delete(db_session: AsyncSession):
 async def test_service_process_upload_success(db_session: AsyncSession):
     """Tests the full upload service logic under successful circumstances."""
     repo = PaymentUploadRepository(db_session)
-    trigger = PaymentMatchingTriggerService()
     audit_repo = AuditRepository(db_session)
     audit = AuditService(audit_repo)
+    trigger = PaymentMatchingTriggerService(
+        payment_upload_repository=repo,
+        audit_service=audit,
+    )
 
     service = PaymentUploadService(
         payment_upload_repository=repo,
@@ -254,8 +257,11 @@ async def test_service_process_upload_with_raw_text_skips_extraction(
 ):
     """Pre-extracted raw_text bypasses PDFExtractionService (unified upload gateway)."""
     repo = PaymentUploadRepository(db_session)
-    trigger = PaymentMatchingTriggerService()
     audit = AuditService(AuditRepository(db_session))
+    trigger = PaymentMatchingTriggerService(
+        payment_upload_repository=repo,
+        audit_service=audit,
+    )
 
     service = PaymentUploadService(
         payment_upload_repository=repo,
@@ -291,10 +297,14 @@ async def test_service_process_upload_requires_pdf_or_raw_text(
     db_session: AsyncSession,
 ):
     """process_payment_upload raises when neither pdf_bytes nor raw_text is supplied."""
+    audit = AuditService(AuditRepository(db_session))
     service = PaymentUploadService(
         payment_upload_repository=PaymentUploadRepository(db_session),
-        matching_trigger_service=PaymentMatchingTriggerService(),
-        audit_service=AuditService(AuditRepository(db_session)),
+        matching_trigger_service=PaymentMatchingTriggerService(
+            payment_upload_repository=PaymentUploadRepository(db_session),
+            audit_service=audit,
+        ),
+        audit_service=audit,
     )
 
     with pytest.raises(ValueError, match="Either pdf_bytes or raw_text"):
@@ -309,16 +319,17 @@ async def test_service_process_upload_trigger_failure_rollback(
 ):
     """Verifies that if matching trigger service fails, the entire transaction rolls back."""
     repo = PaymentUploadRepository(db_session)
-    trigger_fail = PaymentMatchingTriggerService()
+    audit_repo = AuditRepository(db_session)
+    audit = AuditService(audit_repo)
+    trigger_fail = PaymentMatchingTriggerService(
+        payment_upload_repository=repo,
+        audit_service=audit,
+    )
 
-    # Force trigger workflow to fail
     async def mock_fail_trigger(*args, **kwargs):
         raise RuntimeError("Workflow agent connection failed")
 
     trigger_fail.trigger_matching_workflow = mock_fail_trigger
-
-    audit_repo = AuditRepository(db_session)
-    audit = AuditService(audit_repo)
 
     service = PaymentUploadService(
         payment_upload_repository=repo,
@@ -480,9 +491,12 @@ async def test_repository_get_by_file_name(db_session: AsyncSession):
 async def test_service_create_upload_email_success(db_session: AsyncSession):
     """Verifies that create_upload emits email-specific audit events when file name starts with EMAIL_."""
     repo = PaymentUploadRepository(db_session)
-    trigger = PaymentMatchingTriggerService()
     audit_repo = AuditRepository(db_session)
     audit = AuditService(audit_repo)
+    trigger = PaymentMatchingTriggerService(
+        payment_upload_repository=repo,
+        audit_service=audit,
+    )
 
     service = PaymentUploadService(
         payment_upload_repository=repo,

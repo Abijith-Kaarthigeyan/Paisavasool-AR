@@ -12,6 +12,7 @@ from src.core.services.collection_case_service import CollectionCaseService
 from src.core.services.duplicate_upload_review_service import (
     DuplicateUploadReviewService,
 )
+from src.core.services.gmail_send_service import GmailSendService
 from src.core.services.invoice_amendment_service import InvoiceAmendmentService
 from src.core.services.invoice_diff_utils import (
     invoice_has_changes,
@@ -68,6 +69,7 @@ def build_duplicate_review_service(db: AsyncSession) -> DuplicateUploadReviewSer
         history_repo=ReminderHistoryRepository(db),
         activity_service=activity_service,
         audit_service=audit_service,
+        gmail_send_service=GmailSendService(),
     )
     case_service = CollectionCaseService(
         case_repo=case_repo,

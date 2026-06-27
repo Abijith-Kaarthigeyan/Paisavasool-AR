@@ -425,9 +425,26 @@ async def test_scheduler_reminders_generation_with_interval_checks(
     db_session.add(case)
     await db_session.flush()
 
-    with unittest.mock.patch(
-        "src.data.clients.postgres_client.AsyncSessionLocal",
-        return_value=db_session,
+    from src.core.services.gmail_send_service import SendResult
+
+    mock_send = unittest.mock.AsyncMock(
+        return_value=SendResult(
+            gmail_message_id="msg-1",
+            gmail_thread_id="thread-1",
+            rfc_message_id="<msg-1@gmail.com>",
+            sent=True,
+        )
+    )
+
+    with (
+        unittest.mock.patch(
+            "src.data.clients.postgres_client.AsyncSessionLocal",
+            return_value=db_session,
+        ),
+        unittest.mock.patch(
+            "src.core.services.gmail_send_service.GmailSendService.send_email",
+            mock_send,
+        ),
     ):
         # 1. Run reminder task (should generate first reminder: #1)
         await generate_reminders_async("execution-1", datetime.now().isoformat())

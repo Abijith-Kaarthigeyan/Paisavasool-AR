@@ -1,9 +1,15 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from src.core.services.audit_service import AuditService
+from src.core.services.payment_matching_trigger_service import (
+    PaymentMatchingTriggerService,
+)
 from src.core.services.payment_upload_service import PaymentUploadService
 from src.data.models.postgres.email_intake import EmailIntake
+from src.data.repositories.payment_upload_repository import PaymentUploadRepository
 from src.handlers.http_clients.dispute_service.dispute_service_client import (
     DisputeServiceClient,
 )
@@ -32,6 +38,22 @@ class RoutingService:
         """
         self.payment_upload_service = payment_upload_service
         self.dispute_service_client = dispute_service_client
+        self.audit_service = audit_service
+
+    def bind_transaction_context(
+        self, db: AsyncSession, audit_service: AuditService
+    ) -> None:
+        """Rebinds payment upload dependencies to an active database session."""
+        payment_upload_repo = PaymentUploadRepository(db)
+        trigger_service = PaymentMatchingTriggerService(
+            payment_upload_repository=payment_upload_repo,
+            audit_service=audit_service,
+        )
+        self.payment_upload_service = PaymentUploadService(
+            payment_upload_repository=payment_upload_repo,
+            matching_trigger_service=trigger_service,
+            audit_service=audit_service,
+        )
         self.audit_service = audit_service
 
     async def route_email(self, intake: EmailIntake) -> None:

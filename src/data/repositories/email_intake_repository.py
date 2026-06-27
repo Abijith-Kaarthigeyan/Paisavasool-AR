@@ -4,9 +4,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.data.models.postgres.email_intake import EmailIntake
+from src.data.repositories.session_mixin import SessionMixin
 
 
-class EmailIntakeRepository:
+class EmailIntakeRepository(SessionMixin):
     """Repository class for handling database persistence operations for the EmailIntake model."""
 
     def __init__(self, db: AsyncSession):

@@ -3,10 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, UploadFile
 
 from src.api.rest.dependencies import get_payment_upload_service
-from src.core.exceptions.business_exceptions import (
-    PaymentUploadNotFoundException,
-    ValidationException,
-)
+from src.core.exceptions.business_exceptions import ValidationException
 from src.core.security.dependencies import require_roles
 from src.core.services.payment_upload_service import PaymentUploadService
 from src.schemas.auth import RoleName, TokenPayload
@@ -93,11 +90,7 @@ async def get_payment_upload(
     Raises:
         PaymentUploadNotFoundException: If the record doesn't exist or is deleted.
     """
-    payment_upload = await payment_upload_service.payment_upload_repository.get_by_id(
-        id
-    )
-    if not payment_upload:
-        raise PaymentUploadNotFoundException(f"Payment upload with ID {id} not found.")
+    payment_upload = await payment_upload_service.get_upload_by_id(id)
 
     return PaymentUploadResponse.model_validate(payment_upload)
 
@@ -128,10 +121,7 @@ async def list_payment_uploads(
     Returns:
         A list of PaymentUploadResponse objects.
     """
-    uploads = await payment_upload_service.payment_upload_repository.list_all(
-        limit=limit,
-        offset=offset,
-    )
+    uploads = await payment_upload_service.list_uploads(limit=limit, offset=offset)
     return [PaymentUploadResponse.model_validate(u) for u in uploads]
 
 
@@ -162,14 +152,10 @@ async def get_payment_upload_status(
     Raises:
         PaymentUploadNotFoundException: If the record doesn't exist or is deleted.
     """
-    payment_upload = await payment_upload_service.payment_upload_repository.get_by_id(
-        id
-    )
-    if not payment_upload:
-        raise PaymentUploadNotFoundException(f"Payment upload with ID {id} not found.")
+    status = await payment_upload_service.get_upload_status(id)
 
     return PaymentUploadStatusResponse(
-        upload_id=payment_upload.id,
-        status=payment_upload.status,
-        error_message=payment_upload.error_message,
+        upload_id=status["upload_id"],
+        status=status["status"],
+        error_message=status["error_message"],
     )

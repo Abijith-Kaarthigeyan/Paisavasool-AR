@@ -1,3 +1,5 @@
+import asyncio
+import time
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -35,10 +37,6 @@ def retry_dispute_case_creation_task(self: Task, intake_id_str: str) -> None:
         self.request.retries,
     )
     intake_id = UUID(intake_id_str)
-
-    # We run in an async wrapper since Celery tasks are synchronous functions under standard configuration,
-    # but we can resolve the database call inside a loop or run it via async event loop.
-    import asyncio
 
     async def run_retry() -> None:
         async with AsyncSessionLocal() as db:
@@ -103,13 +101,13 @@ def retry_dispute_case_creation_task(self: Task, intake_id_str: str) -> None:
                     user_id=SYSTEM_USER_ID,
                     metadata={"case_id": case_id_str, "attempt": self.request.retries},
                 )
-                await db.commit()
+                await intake_repo.commit()
                 logger.info(
                     "Successfully resolved dispute retry for intake %s", intake_id_str
                 )
 
             except Exception as e:
-                await db.rollback()
+                await intake_repo.rollback()
                 logger.warning(
                     "Attempt %d failed to create dispute case for intake %s: %s",
                     self.request.retries,
@@ -133,7 +131,7 @@ def retry_dispute_case_creation_task(self: Task, intake_id_str: str) -> None:
                                 f"Routing retry failed after max attempts: {str(e)}"
                             )
                             await fail_repo.update_intake(fail_intake)
-                            await fail_db.commit()
+                            await fail_repo.commit()
                     return
 
                 # Calculate exponential backoff: 60, 120, 240, 480, 960 seconds
@@ -147,8 +145,6 @@ def retry_dispute_case_creation_task(self: Task, intake_id_str: str) -> None:
         future = asyncio.ensure_future(run_retry())
         # Wait for completion using a loop poll or similar if synchronous return is required
         # But in celery thread pools, the loop is not running, so else block is executed.
-        import time
-
         while not future.done():
             time.sleep(0.05)
         # Raise exceptions to Celery if failed

@@ -1,7 +1,10 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from src.core.exceptions.business_exceptions import ExtractionFailedException
+from src.core.exceptions.business_exceptions import (
+    ExtractionFailedException,
+    PaymentUploadNotFoundException,
+)
 from src.core.services.audit_service import AuditService
 from src.core.services.payment_matching_trigger_service import (
     PaymentMatchingTriggerService,
@@ -103,7 +106,6 @@ class PaymentUploadService:
             await self.matching_trigger_service.trigger_matching_workflow(
                 payment_upload_id=payment_upload.id,
                 raw_text=raw_text,
-                db=self.payment_upload_repository.db,
             )
         except Exception as e:
             logger.error(
@@ -192,3 +194,24 @@ class PaymentUploadService:
             file_name=file_name,
             uploaded_by=uploaded_by,
         )
+
+    async def get_upload_by_id(self, upload_id: UUID) -> PaymentUpload:
+        upload = await self.payment_upload_repository.get_by_id(upload_id)
+        if not upload:
+            raise PaymentUploadNotFoundException(
+                f"Payment upload with ID {upload_id} not found."
+            )
+        return upload
+
+    async def list_uploads(
+        self, *, limit: int = 100, offset: int = 0
+    ) -> list[PaymentUpload]:
+        return await self.payment_upload_repository.list_all(limit=limit, offset=offset)
+
+    async def get_upload_status(self, upload_id: UUID) -> dict:
+        upload = await self.get_upload_by_id(upload_id)
+        return {
+            "upload_id": upload.id,
+            "status": upload.status,
+            "error_message": upload.error_message,
+        }

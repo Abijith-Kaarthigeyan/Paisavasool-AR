@@ -116,3 +116,9 @@ class PaymentPromiseService:
         )
 
         return promise
+
+    async def list_all_promises(self) -> list[PaymentPromise]:
+        return await self.promise_repo.list_all()
+
+    async def get_promise_by_id(self, promise_id: UUID) -> PaymentPromise | None:
+        return await self.promise_repo.get_by_id(promise_id)

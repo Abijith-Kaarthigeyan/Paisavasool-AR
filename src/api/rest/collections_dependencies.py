@@ -2,12 +2,12 @@ from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.services.audit_service import AuditService
-
-# Services
 from src.core.services.collection_activity_service import CollectionActivityService
+from src.core.services.collection_analytics_service import CollectionAnalyticsService
 from src.core.services.collection_case_service import CollectionCaseService
 from src.core.services.dispute_integration import DisputeIntegrationService
 from src.core.services.escalation_service import EscalationService
+from src.core.services.gmail_send_service import GmailSendService
 from src.core.services.payment_promise_service import PaymentPromiseService
 from src.core.services.reminder_service import ReminderService
 from src.data.clients.postgres_client import get_async_db
@@ -21,8 +21,6 @@ from src.data.repositories.reminder_history_repository import ReminderHistoryRep
 from src.data.repositories.reminder_template_repository import (
     ReminderTemplateRepository,
 )
-
-# Repositories
 from src.data.repositories.user_repository import UserRepository
 
 
@@ -78,6 +76,10 @@ def get_audit_service(
     return AuditService(audit_repo)
 
 
+def get_gmail_send_service() -> GmailSendService:
+    return GmailSendService()
+
+
 def get_reminder_service(
     case_repo: CollectionCaseRepository = Depends(get_collection_case_repository),
     template_repo: ReminderTemplateRepository = Depends(
@@ -88,6 +90,7 @@ def get_reminder_service(
         get_collection_activity_service
     ),
     audit_service: AuditService = Depends(get_audit_service),
+    gmail_send_service: GmailSendService = Depends(get_gmail_send_service),
 ) -> ReminderService:
     return ReminderService(
         case_repo=case_repo,
@@ -95,6 +98,7 @@ def get_reminder_service(
         history_repo=history_repo,
         activity_service=activity_service,
         audit_service=audit_service,
+        gmail_send_service=gmail_send_service,
     )
 
 
@@ -160,3 +164,9 @@ def get_dispute_integration_service(
         activity_service=activity_service,
         reminder_service=reminder_service,
     )
+
+
+def get_collection_analytics_service(
+    case_repo: CollectionCaseRepository = Depends(get_collection_case_repository),
+) -> CollectionAnalyticsService:
+    return CollectionAnalyticsService(case_repository=case_repo)

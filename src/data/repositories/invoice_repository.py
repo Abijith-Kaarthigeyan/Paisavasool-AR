@@ -3,6 +3,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload, selectinload
 
 from src.core.services.invoice_status_resolver import InvoiceStatusResolver
 from src.data.models.postgres.invoice import Invoice
@@ -14,8 +15,6 @@ class InvoiceRepository:
         self.db = db
 
     async def get_by_id(self, invoice_id: UUID) -> Invoice | None:
-        from sqlalchemy.orm import joinedload
-
         result = await self.db.execute(
             select(Invoice)
             .options(joinedload(Invoice.customer))
@@ -89,8 +88,6 @@ class InvoiceRepository:
         limit: int = 100,
         offset: int = 0,
     ) -> list[Invoice]:
-        from sqlalchemy.orm import joinedload
-
         query = (
             select(Invoice)
             .options(joinedload(Invoice.customer))
@@ -148,13 +145,34 @@ class InvoiceRepository:
         Returns:
             A list of open Invoice entities.
         """
-        from sqlalchemy.orm import selectinload
-
         result = await self.db.execute(
             select(Invoice)
             .options(selectinload(Invoice.customer))
             .where(
                 Invoice.customer_id == customer_id,
+                Invoice.status.in_(InvoiceStatusResolver.OPEN_INVOICE_STATUSES),
+                Invoice.outstanding_amount > 0,
+                Invoice.is_deleted.is_(False),
+            )
+        )
+        return list(result.scalars().all())
+
+    async def list_open_for_aging(self) -> list[Invoice]:
+        """Lists invoices eligible for daily aging calculations."""
+        result = await self.db.execute(
+            select(Invoice).where(
+                Invoice.status.in_(["PENDING", "PARTIALLY_PAID"]),
+                Invoice.is_deleted.is_(False),
+            )
+        )
+        return list(result.scalars().all())
+
+    async def list_all_open_invoices(self) -> list[Invoice]:
+        """Lists all open invoices with outstanding balance across customers."""
+        result = await self.db.execute(
+            select(Invoice)
+            .options(selectinload(Invoice.customer))
+            .where(
                 Invoice.status.in_(InvoiceStatusResolver.OPEN_INVOICE_STATUSES),
                 Invoice.outstanding_amount > 0,
                 Invoice.is_deleted.is_(False),

@@ -86,6 +86,18 @@ class PaymentRepository:
         await self.db.flush()
         return payment
 
+    async def get_by_reference(self, reference: str) -> Payment | None:
+        """Retrieves the most recent payment matching a reference number."""
+        result = await self.db.execute(
+            select(Payment)
+            .where(
+                Payment.payment_reference == reference,
+                Payment.is_deleted.is_(False),
+            )
+            .order_by(Payment.created_at.desc())
+        )
+        return result.scalars().first()
+
     async def get_payments_by_customer_id(self, customer_id: UUID) -> list[Payment]:
         """Lists all payments associated with a specific customer.
 

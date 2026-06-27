@@ -5,6 +5,7 @@ from uuid import UUID
 from src.core.exceptions.business_exceptions import (
     CollectionCaseAlreadyExistsException,
     CollectionCaseNotFoundException,
+    ForbiddenException,
     ValidationException,
 )
 from src.core.services.audit_service import AuditService
@@ -13,6 +14,7 @@ from src.core.services.reminder_service import ReminderService
 from src.data.models.postgres.collection_case import CollectionCase
 from src.data.repositories.collection_case_repository import CollectionCaseRepository
 from src.data.repositories.user_repository import UserRepository
+from src.schemas.auth import RoleName
 
 
 class CollectionCaseService:
@@ -40,6 +42,36 @@ class CollectionCaseService:
                 f"Collection case {case_id} not found."
             )
         return case
+
+    def verify_associate_access(
+        self, case: CollectionCase, role: RoleName, user_id: UUID
+    ) -> None:
+        """Ensure a finance associate may access the given case."""
+        if role == RoleName.FINANCE_ASSOCIATE and case.assigned_to != user_id:
+            raise ForbiddenException("Access to this collection case is denied.")
+
+    async def list_cases_for_user(
+        self, role: RoleName, user_id: UUID
+    ) -> list[CollectionCase]:
+        if role == RoleName.FINANCE_ASSOCIATE:
+            return await self.case_repo.list_by_assigned_associate(user_id)
+        return await self.case_repo.list_all()
+
+    async def list_open_cases_for_user(
+        self, role: RoleName, user_id: UUID
+    ) -> list[CollectionCase]:
+        if role == RoleName.FINANCE_ASSOCIATE:
+            return await self.case_repo.list_by_assigned_associate(user_id)
+        return await self.case_repo.list_all_active()
+
+    async def list_escalated_cases(self) -> list[CollectionCase]:
+        return await self.case_repo.list_escalated()
+
+    async def list_assigned_cases(self, user_id: UUID) -> list[CollectionCase]:
+        return await self.case_repo.list_by_assigned_associate(user_id)
+
+    async def list_broken_promises(self) -> list[CollectionCase]:
+        return await self.case_repo.list_broken_promises()
 
     async def create_case(
         self,

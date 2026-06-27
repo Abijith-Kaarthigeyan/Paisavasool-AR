@@ -1,8 +1,6 @@
 from datetime import date
 from uuid import UUID
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from src.core.exceptions.business_exceptions import ValidationException
 from src.core.services.audit_service import AuditService
 from src.core.services.invoice_domain_service import InvoiceDomainService
@@ -23,7 +21,6 @@ class SettlementService:
 
     def __init__(
         self,
-        db: AsyncSession,
         payment_repository: PaymentRepository,
         invoice_repository: InvoiceRepository,
         payment_match_repository: PaymentMatchRepository,
@@ -32,19 +29,7 @@ class SettlementService:
         invoice_domain_service: InvoiceDomainService,
         audit_service: AuditService,
     ):
-        """Initializes the settlement service.
-
-        Args:
-            db: The database session.
-            payment_repository: Repository for payments.
-            invoice_repository: Repository for invoices.
-            payment_match_repository: Repository for matches.
-            customer_credit_repository: Repository for customer credits.
-            matching_decision_repository: Repository for decisions.
-            invoice_domain_service: Service for invoice status/amount mutations.
-            audit_service: Audit logging service.
-        """
-        self.db = db
+        """Initializes the settlement service."""
         self.payment_repository = payment_repository
         self.invoice_repository = invoice_repository
         self.payment_match_repository = payment_match_repository

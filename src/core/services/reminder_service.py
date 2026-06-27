@@ -4,6 +4,7 @@ from uuid import UUID
 from src.core.exceptions.business_exceptions import ReminderGenerationException
 from src.core.services.audit_service import AuditService
 from src.core.services.collection_activity_service import CollectionActivityService
+from src.core.services.gmail_send_service import GmailSendException, GmailSendService
 from src.data.models.postgres.reminder_history import ReminderHistory
 from src.data.repositories.collection_case_repository import CollectionCaseRepository
 from src.data.repositories.reminder_history_repository import ReminderHistoryRepository
@@ -22,12 +23,14 @@ class ReminderService:
         history_repo: ReminderHistoryRepository,
         activity_service: CollectionActivityService,
         audit_service: AuditService,
+        gmail_send_service: GmailSendService,
     ):
         self.case_repo = case_repo
         self.template_repo = template_repo
         self.history_repo = history_repo
         self.activity_service = activity_service
         self.audit_service = audit_service
+        self.gmail_send_service = gmail_send_service
 
     async def check_eligibility(
         self, collection_case_id: UUID, current_date: date
@@ -136,9 +139,6 @@ class ReminderService:
         subject = template.subject
         body = template.body
 
-        # Create reminder history in PENDING state (representing generation, ready to send/sent)
-        # To make it completed (since no SMTP integration exists), we can keep it as PENDING and then mark as SENT
-        # or directly create it. Let's create it as PENDING.
         reminder = await self.history_repo.create_reminder(
             collection_case_id=case.id,
             template_id=template.id,
@@ -150,25 +150,42 @@ class ReminderService:
             sent_to=sent_to,
         )
 
-        # Mark as SENT immediately as there is no real email integration (external boundary)
-        reminder.status = "SENT"
-        reminder.sent_at = current_datetime
-        await self.history_repo.update_reminder(reminder)
+        try:
+            send_result = await self.gmail_send_service.send_email(
+                to=sent_to,
+                subject=subject,
+                body=body,
+            )
+        except GmailSendException:
+            reminder.status = "FAILED"
+            await self.history_repo.update_reminder(reminder)
+            return reminder
 
-        # Log activities
-        await self.activity_service.create_activity(
-            collection_case_id=case.id,
-            activity_type="EMAIL_SENT",
-            notes=f"Reminder #{reminder_number} sent to {sent_to}.",
-        )
+        if send_result.sent:
+            reminder.status = "SENT"
+            reminder.sent_at = current_datetime
+            reminder.gmail_message_id = send_result.gmail_message_id
+            reminder.gmail_thread_id = send_result.gmail_thread_id
+            reminder.rfc_message_id = send_result.rfc_message_id
+            await self.history_repo.update_reminder(reminder)
 
-        await self.audit_service.log_event(
-            action="EMAIL_SENT",
-            entity_type="CollectionCase",
-            entity_id=case.id,
-            user_id=UUID("00000000-0000-0000-0000-000000000001"),
-            metadata={"reminder_number": reminder_number, "sent_to": sent_to},
-        )
+            await self.activity_service.create_activity(
+                collection_case_id=case.id,
+                activity_type="EMAIL_SENT",
+                notes=f"Reminder #{reminder_number} sent to {sent_to}.",
+            )
+
+            await self.audit_service.log_event(
+                action="EMAIL_SENT",
+                entity_type="CollectionCase",
+                entity_id=case.id,
+                user_id=UUID("00000000-0000-0000-0000-000000000001"),
+                metadata={
+                    "reminder_number": reminder_number,
+                    "sent_to": sent_to,
+                    "gmail_message_id": send_result.gmail_message_id,
+                },
+            )
 
         return reminder
 
@@ -182,3 +199,6 @@ class ReminderService:
             Number of reminders cancelled.
         """
         return await self.history_repo.cancel_pending_reminders(collection_case_id)
+
+    async def list_reminder_history(self) -> list[ReminderHistory]:
+        return await self.history_repo.list_all()

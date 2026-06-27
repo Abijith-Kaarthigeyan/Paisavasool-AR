@@ -78,3 +78,13 @@ class ExtractionFailedException(AppException):
 class PaymentUploadNotFoundException(AppException):
     def __init__(self, message: str = "Payment upload not found"):
         super().__init__(message, status_code=404)
+
+
+class CustomerNotFoundException(AppException):
+    def __init__(self, message: str = "Customer not found"):
+        super().__init__(message, status_code=404)
+
+
+class PaymentNotFoundException(AppException):
+    def __init__(self, message: str = "Payment not found"):
+        super().__init__(message, status_code=404)
