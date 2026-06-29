@@ -105,23 +105,39 @@ def test_pdf_extraction_success():
 
 
 def test_pdf_extraction_failure_empty():
-    """Verifies empty extraction triggers a warning but returns empty text."""
+    """Verifies empty native extraction falls through to OCR; empty OCR raises."""
     mock_page = MagicMock()
     mock_page.extract_text.return_value = ""
 
     mock_pdf = MagicMock()
     mock_pdf.pages = [mock_page]
 
-    with patch("pdfplumber.open") as mock_open:
+    with (
+        patch("pdfplumber.open") as mock_open,
+        patch(
+            "src.core.extractors.ocr_extractor.OCRExtractor.extract",
+            return_value="",
+        ) as mock_ocr,
+    ):
         mock_open.return_value.__enter__.return_value = mock_pdf
 
-        text = PDFExtractionService.extract_text(b"mock empty pdf")
-        assert text == ""
+        with pytest.raises(
+            ExtractionFailedException, match="Failed to extract meaningful text"
+        ):
+            PDFExtractionService.extract_text(b"mock empty pdf")
+
+        mock_ocr.assert_called_once()
 
 
 def test_pdf_extraction_failure_malformed():
-    """Verifies malformed PDF bytes raise ExtractionFailedException."""
-    with pytest.raises(ExtractionFailedException):
+    """Verifies malformed PDF bytes raise ExtractionFailedException after OCR fails."""
+    with (
+        patch(
+            "src.core.extractors.ocr_extractor.OCRExtractor.extract",
+            side_effect=RuntimeError("OCR failed on corrupt PDF"),
+        ),
+        pytest.raises(ExtractionFailedException, match="OCR extraction failed"),
+    ):
         PDFExtractionService.extract_text(b"invalid corrupt pdf bytes")
 
 

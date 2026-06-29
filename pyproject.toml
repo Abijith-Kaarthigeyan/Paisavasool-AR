@@ -28,6 +28,11 @@ dependencies = [
     "google-api-python-client>=2.120.0",
     "google-auth-oauthlib>=1.2.0",
     "google-auth-httplib2>=0.2.0",
+    "paddleocr>=3.7.0,<4",
+    "paddlepaddle>=2.6.0",
+    "pymupdf>=1.24.0",
+    "pillow>=10.0.0",
+    "setuptools>=75.0.0",
 ]
 
 [project.optional-dependencies]
@@ -103,6 +108,7 @@ plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
 module = [
+    "src.core.extractors.*",
     "src.core.services.*",
     "src.core.security.*",
     "src.core.exceptions.*",
@@ -125,4 +131,9 @@ dev = [
     "mypy>=2.1.0",
     "pre-commit>=4.6.0",
     "ruff>=0.15.16",
+]
+
+[tool.uv]
+exclude-dependencies = [
+    "opencv-python",
 ]
