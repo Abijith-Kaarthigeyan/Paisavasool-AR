@@ -1,4 +1,3 @@
-import time
 from typing import Any, Literal
 from uuid import UUID
 
@@ -166,7 +165,6 @@ async def ai_extraction_node(
     if state.review_required:
         return {}
 
-    start_time = time.time()
     api_key = settings.GEMINI_API_KEY
 
     # Check if key is mock or unset

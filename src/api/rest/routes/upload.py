@@ -75,7 +75,7 @@ async def upload_zip(
     try:
         files_data = BatchService.extract_zip_files(zip_bytes)
     except ValueError as e:
-        raise ValidationException(str(e))
+        raise ValidationException(str(e)) from e
 
     if not files_data:
         raise ValidationException("No PDF files found inside ZIP archive.")

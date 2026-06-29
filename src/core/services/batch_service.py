@@ -219,4 +219,4 @@ class BatchService:
             return files
         except Exception as e:
             logger.error("Failed to unpack ZIP archive: %s", str(e))
-            raise ValueError(f"Invalid ZIP archive: {str(e)}")
+            raise ValueError(f"Invalid ZIP archive: {str(e)}") from e

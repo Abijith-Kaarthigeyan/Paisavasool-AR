@@ -52,13 +52,22 @@ select = [
     "SIM",
     "C4",
 ]
-ignore = ["N818"]
+ignore = ["N818", "E501", "E712"]
 
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = [
     "fastapi.Depends",
     "fastapi.params.Depends",
     "Depends",
+    "fastapi.Query",
+    "fastapi.params.Query",
+    "Query",
+    "fastapi.File",
+    "fastapi.params.File",
+    "File",
+    "fastapi.Path",
+    "fastapi.params.Path",
+    "Path",
     "require_roles",
     "src.core.security.dependencies.require_roles",
 ]

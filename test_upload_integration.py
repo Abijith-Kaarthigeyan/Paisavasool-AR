@@ -7,7 +7,7 @@ auth_base_url = "http://auth-service:8000"
 ar_base_url = "http://ar-service:8001/api/v1"
 
 
-def main():
+def main() -> None:
     print("Starting Integration Test Script...")
 
     # 1. Login
