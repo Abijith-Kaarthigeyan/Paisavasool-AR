@@ -15,6 +15,7 @@ from src.data.repositories.audit_repository import AuditRepository
 from src.data.repositories.email_intake_repository import EmailIntakeRepository
 from src.observability.logging.logger import logger
 from src.observability.metrics import metrics_manager
+from src.schemas.email_intake import EmailAttachmentDTO
 
 
 class EmailIntakeService:
@@ -136,7 +137,9 @@ class EmailIntakeService:
 
             # 3. Extract text content (body and PDF attachments)
             try:
-                body_text, attachment_text = self._extract_email_elements(service, msg)
+                body_text, attachment_text, pdf_attachments = self._extract_email_elements(
+                    service, msg
+                )
                 raw_content = RawContentBuilder.build(
                     subject=subject,
                     body=body_text,
@@ -216,7 +219,9 @@ class EmailIntakeService:
                     )
 
                     # 6. Routing
-                    await self.routing_service.route_email(intake)
+                    await self.routing_service.route_email(
+                        intake, attachments=pdf_attachments
+                    )
                     await intake_repo.update_intake(intake)
                     await intake_repo.commit()
 
@@ -259,7 +264,9 @@ class EmailIntakeService:
                                     "classification_failures_total"
                                 )
 
-    def _extract_email_elements(self, service: Any, msg: dict) -> tuple[str, str]:
+    def _extract_email_elements(
+        self, service: Any, msg: dict
+    ) -> tuple[str, str, list[EmailAttachmentDTO]]:
         """Extracts the email body content and concatenates text from all PDF attachments.
 
         Args:
@@ -267,7 +274,7 @@ class EmailIntakeService:
             msg: The full Gmail message resource dict.
 
         Returns:
-            A tuple (body_text, attachment_text).
+            A tuple (body_text, attachment_text, pdf_attachments).
         """
         payload = msg.get("payload", {})
         plain_texts = []
@@ -336,6 +343,7 @@ class EmailIntakeService:
 
         # 2. Process all PDF attachments
         extracted_pdf_texts = []
+        pdf_attachment_dtos: list[EmailAttachmentDTO] = []
         if pdf_attachments:
             logger.info("Found %d PDF attachment(s) to extract.", len(pdf_attachments))
             for idx, (filename, attachment_id) in enumerate(pdf_attachments, start=1):
@@ -350,6 +358,13 @@ class EmailIntakeService:
                     att_data = attachment.get("data")
                     if att_data:
                         pdf_bytes = base64.urlsafe_b64decode(att_data.encode("UTF-8"))
+                        pdf_attachment_dtos.append(
+                            EmailAttachmentDTO(
+                                filename=filename,
+                                mime_type="application/pdf",
+                                content_base64=base64.b64encode(pdf_bytes).decode("ascii"),
+                            )
+                        )
                         pdf_text = PDFExtractionService.extract_text(pdf_bytes)
                         header = f"ATTACHMENT {idx} ({filename}):"
                         if pdf_text and pdf_text.strip():
@@ -364,7 +379,7 @@ class EmailIntakeService:
                     raise ValueError(f"ATTACHMENT_DOWNLOAD_FAILED: {str(e)}") from e
 
         attachments_content = "\n\n".join(extracted_pdf_texts).strip()
-        return body_content, attachments_content
+        return body_content, attachments_content, pdf_attachment_dtos
 
     def _mark_as_read(self, service: Any, message_id: str) -> None:
         """Removes the UNREAD label from a message in Gmail."""

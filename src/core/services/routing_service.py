@@ -15,7 +15,7 @@ from src.handlers.http_clients.dispute_service.dispute_service_client import (
 )
 from src.observability.logging.logger import logger
 from src.observability.metrics import metrics_manager
-from src.schemas.email_intake import EmailIntakeDTO
+from src.schemas.email_intake import EmailAttachmentDTO, EmailIntakeDTO
 
 SYSTEM_USER_ID = UUID("00000000-0000-0000-0000-000000000000")
 
@@ -56,7 +56,11 @@ class RoutingService:
         )
         self.audit_service = audit_service
 
-    async def route_email(self, intake: EmailIntake) -> None:
+    async def route_email(
+        self,
+        intake: EmailIntake,
+        attachments: list[EmailAttachmentDTO] | None = None,
+    ) -> None:
         """Routes a classified email intake based on its category and confidence.
 
         Args:
@@ -133,7 +137,7 @@ class RoutingService:
                 raise e
 
         elif classification == "DISPUTE":
-            await self._route_dispute_email(intake, confidence)
+            await self._route_dispute_email(intake, confidence, attachments)
 
         else:  # OTHER
             metrics_manager.increment("other_emails_total")
@@ -149,7 +153,10 @@ class RoutingService:
             )
 
     async def _route_dispute_email(
-        self, intake: EmailIntake, confidence: float
+        self,
+        intake: EmailIntake,
+        confidence: float,
+        attachments: list[EmailAttachmentDTO] | None = None,
     ) -> None:
         """Routes a dispute-classified email to the Dispute Service."""
         metrics_manager.increment("dispute_emails_total")
@@ -165,7 +172,7 @@ class RoutingService:
                 references=intake.email_references,
                 raw_content=intake.raw_content,
                 received_at=datetime.now(UTC).isoformat(),
-                attachments=[],
+                attachments=attachments or [],
             )
 
             resp = await self.dispute_service_client.create_case(dto)

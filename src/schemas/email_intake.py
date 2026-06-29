@@ -10,8 +10,11 @@ class EmailAttachmentDTO(BaseModel):
 
     filename: str = Field(..., description="The name of the file.")
     mime_type: str = Field(..., description="The MIME type of the file.")
-    storage_path: str = Field(
-        ..., description="The S3 or local storage path of the file."
+    storage_path: str | None = Field(
+        None, description="The S3 or local storage path of the file."
+    )
+    content_base64: str | None = Field(
+        None, description="Base64-encoded file bytes for dispute case intake."
     )
 
 
