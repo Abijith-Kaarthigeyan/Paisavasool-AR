@@ -20,6 +20,7 @@ class InvoiceService:
         limit: int = 100,
         offset: int = 0,
     ) -> list[Invoice]:
+        await self.invoice_repository.reconcile_fully_paid_statuses()
         return await self.invoice_repository.list_invoices(
             customer_id=customer_id,
             status=status,
@@ -28,6 +29,9 @@ class InvoiceService:
         )
 
     async def get_invoice(self, invoice_id: UUID) -> Invoice:
+        await self.invoice_repository.reconcile_fully_paid_statuses(
+            invoice_id=invoice_id
+        )
         invoice = await self.invoice_repository.get_by_id(invoice_id)
         if not invoice:
             raise InvoiceNotFoundException(f"Invoice with ID {invoice_id} not found.")

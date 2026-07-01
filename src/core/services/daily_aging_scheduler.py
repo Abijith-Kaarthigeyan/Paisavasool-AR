@@ -113,7 +113,17 @@ class DailyAgingScheduler:
             "promises_broken": 0,
             "escalations": 0,
             "cases_closed": 0,
+            "invoices_reconciled": 0,
         }
+
+        results["invoices_reconciled"] = (
+            await self.invoice_repo.reconcile_fully_paid_statuses()
+        )
+        if results["invoices_reconciled"]:
+            logger.info(
+                "Reconciled %s invoice(s) with zero outstanding to PAID",
+                results["invoices_reconciled"],
+            )
 
         active_promises = await self.promise_repo.list_active(limit=10_000)
 

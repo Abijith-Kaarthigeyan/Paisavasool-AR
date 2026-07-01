@@ -112,10 +112,10 @@ class SettlementService:
                     )
 
                 # Update invoice status using domain service
-                if abs(alloc_amount - outstanding) < 0.01 or alloc_amount > outstanding:
+                new_outstanding = outstanding - alloc_amount
+                if new_outstanding <= InvoiceStatusResolver.EPSILON:
                     await self.invoice_domain_service.mark_paid(invoice.id)
                 else:
-                    new_outstanding = outstanding - alloc_amount
                     await self.invoice_domain_service.mark_partially_paid(
                         invoice.id, new_outstanding
                     )
@@ -187,16 +187,20 @@ class SettlementService:
                     break
 
                 outstanding = float(invoice.outstanding_amount)
-                if remaining_payment >= outstanding:
+                if remaining_payment >= outstanding - InvoiceStatusResolver.EPSILON:
                     applied = outstanding
-                    remaining_payment -= outstanding
+                    remaining_payment -= applied
                     await self.invoice_domain_service.mark_paid(invoice.id)
                 else:
                     applied = remaining_payment
                     remaining_payment = 0.0
-                    await self.invoice_domain_service.mark_partially_paid(
-                        invoice.id, outstanding - applied
-                    )
+                    new_outstanding = outstanding - applied
+                    if new_outstanding <= InvoiceStatusResolver.EPSILON:
+                        await self.invoice_domain_service.mark_paid(invoice.id)
+                    else:
+                        await self.invoice_domain_service.mark_partially_paid(
+                            invoice.id, new_outstanding
+                        )
 
                 # Create PaymentMatch
                 await self.payment_match_repository.create_match(

@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
@@ -166,6 +166,26 @@ class InvoiceRepository:
             )
         )
         return list(result.scalars().all())
+
+    async def reconcile_fully_paid_statuses(
+        self, *, invoice_id: UUID | None = None
+    ) -> int:
+        """Bulk-fix invoices with zero outstanding but a non-PAID status."""
+        conditions = [
+            Invoice.is_deleted.is_(False),
+            Invoice.status.in_(["PARTIALLY_PAID", "PENDING", "OVERDUE"]),
+            Invoice.outstanding_amount <= InvoiceStatusResolver.EPSILON,
+        ]
+        if invoice_id is not None:
+            conditions.append(Invoice.id == invoice_id)
+
+        result = await self.db.execute(
+            update(Invoice)
+            .where(*conditions)
+            .values(status="PAID", outstanding_amount=0.0)
+        )
+        await self.db.flush()
+        return result.rowcount or 0
 
     async def list_all_open_invoices(self) -> list[Invoice]:
         """Lists all open invoices with outstanding balance across customers."""
