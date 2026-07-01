@@ -1,5 +1,7 @@
 import base64
 from dataclasses import dataclass
+from email.mime.application import MIMEApplication
+from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import Any
 
@@ -14,6 +16,13 @@ class GmailSendException(AppException):
 
     def __init__(self, message: str):
         super().__init__(message, status_code=502)
+
+
+@dataclass(frozen=True)
+class EmailAttachmentPayload:
+    filename: str
+    content_base64: str
+    mime_type: str = "application/pdf"
 
 
 @dataclass(frozen=True)
@@ -39,6 +48,7 @@ class GmailSendService:
         thread_id: str | None = None,
         in_reply_to: str | None = None,
         references: str | None = None,
+        attachments: list[EmailAttachmentPayload] | None = None,
     ) -> SendResult:
         """Build a MIME message and send it through Gmail.
 
@@ -68,6 +78,7 @@ class GmailSendService:
                 sender_email=sender_email,
                 in_reply_to=in_reply_to,
                 references=references,
+                attachments=attachments,
             )
             send_body: dict[str, str] = {"raw": raw_message}
             if thread_id:
@@ -117,8 +128,28 @@ class GmailSendService:
         sender_email: str,
         in_reply_to: str | None,
         references: str | None,
+        attachments: list[EmailAttachmentPayload] | None = None,
     ) -> str:
-        message = MIMEText(body, "plain", "utf-8")
+        if attachments:
+            message: MIMEMultipart | MIMEText = MIMEMultipart()
+            message.attach(MIMEText(body, "plain", "utf-8"))
+            for attachment in attachments:
+                file_bytes = base64.b64decode(attachment.content_base64)
+                subtype = (
+                    attachment.mime_type.split("/", 1)[1]
+                    if "/" in attachment.mime_type
+                    else "pdf"
+                )
+                part = MIMEApplication(file_bytes, _subtype=subtype)
+                part.add_header(
+                    "Content-Disposition",
+                    "attachment",
+                    filename=attachment.filename,
+                )
+                message.attach(part)
+        else:
+            message = MIMEText(body, "plain", "utf-8")
+
         message["To"] = to
         message["Subject"] = subject
         message["From"] = sender_email

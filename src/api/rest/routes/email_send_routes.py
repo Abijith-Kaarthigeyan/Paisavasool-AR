@@ -1,6 +1,9 @@
 from fastapi import APIRouter, Depends
 
-from src.core.services.gmail_send_service import GmailSendService
+from src.core.services.gmail_send_service import (
+    EmailAttachmentPayload,
+    GmailSendService,
+)
 from src.schemas.email_send import EmailSendRequest, EmailSendResponse
 
 router = APIRouter(prefix="/emails", tags=["Email Send"])
@@ -20,6 +23,14 @@ async def send_email(
     Authenticated callers (service JWT or user token) may invoke this endpoint.
     Actual delivery is gated by ``EMAIL_SEND_ENABLED``.
     """
+    attachments = [
+        EmailAttachmentPayload(
+            filename=item.filename,
+            content_base64=item.content_base64,
+            mime_type=item.mime_type,
+        )
+        for item in payload.attachments
+    ]
     result = await send_service.send_email(
         to=payload.to,
         subject=payload.subject,
@@ -27,6 +38,7 @@ async def send_email(
         thread_id=payload.thread_id,
         in_reply_to=payload.in_reply_to,
         references=payload.references,
+        attachments=attachments or None,
     )
     return EmailSendResponse(
         gmail_message_id=result.gmail_message_id,
