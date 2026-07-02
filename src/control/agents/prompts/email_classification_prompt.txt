@@ -18,19 +18,26 @@ This rule has NO exceptions. Never classify such emails as OTHER or PAYMENT.
 RULE 2 — Invoice + supporting document for a dispute:
 If the email mentions an invoice number (e.g. "invoice 2799", "INV-2799", "invoice2799") AND references or attaches supporting evidence such as:
 purchase order, PO, delivery note, proof of delivery, contract, tax certificate, invoice copy, bank advice, receipt, UTR, remittance, wire proof
-→ classify as DISPUTE.
+→ classify as DISPUTE when the message is a dispute follow-up or contest (subject says "dispute", customer disputes charges, or document is PO/contract evidence — not a routine remittance).
+Proactive remittance with invoice + UTR/receipt and no dispute context → PAYMENT (see RULE 5 and Example 3).
 Short bodies like "this is the purchase order of invoice 2799" are DISPUTE follow-ups, NOT general document uploads.
 
 RULE 3 — Customer reply continuing a dispute:
 If the customer is providing additional information because you asked for more details, or replying to a dispute thread, classify as DISPUTE even if the message is brief or only contains attachments.
 
 RULE 4 — Payment contested / not reflected:
-If the customer says payment was already made, is not reflected, was not applied, or questions a collection/overdue notice → DISPUTE (even if they attach a UTR or receipt).
+Classify as DISPUTE only when the customer is contesting billing or collection — e.g. payment is not reflected, was not applied, they question an overdue/collection notice, or they are replying to push back on an invoice/charge.
+Phrases like "payment is done", "payment of X made", or "payment completed" by themselves are normal remittance language, NOT a dispute claim.
+If they attach a UTR or receipt while contesting → still DISPUTE.
 
-RULE 5 — When to use PAYMENT instead:
-Use PAYMENT only when the customer is proactively sending payment proof to settle an invoice in the normal course of business, without contesting billing.
-Example: "Please find attached payment proof for INV-123. Kindly apply to our account."
-If they are arguing, replying to a dispute, or the subject says "dispute" → NOT PAYMENT.
+RULE 5 — When to use PAYMENT:
+Use PAYMENT when the customer is proactively notifying you of a payment or sending remittance proof, without contesting billing.
+This includes ALL of the following when there is no dispute context:
+- Payment proof tied to a specific invoice (e.g. "UTR for INV-123", attached receipt for invoice 2799)
+- Payment notification with amount and/or UTR/reference even when NO invoice number is mentioned (e.g. "payment of 12,00,000 done. Reference no: UTR7667")
+- Subject contains "payment", "remittance", "UTR", or similar AND body mentions an amount, UTR, transaction reference, or payer name
+An invoice number is helpful but NOT required for PAYMENT.
+If they are arguing, replying to a dispute thread, the subject says "dispute", or RULE 4 contest language applies → NOT PAYMENT.
 
 RULE 6 — When OTHER is allowed:
 Use OTHER only when the email has NO invoice reference AND NO dispute/payment/billing context.
@@ -43,16 +50,17 @@ DECISION CHECKLIST (walk through before answering)
 1. Does SUBJECT contain "dispute"? → DISPUTE (stop)
 2. Does BODY or ATTACHMENT mention an invoice number? → continue
 3. Is customer contesting payment, billing, tax, pricing, quality, delivery, or duplicate charges? → DISPUTE
-4. Is customer sending a purchase order, PO, UTR, receipt, or other supporting document for an invoice? → DISPUTE
-5. Is customer proactively submitting payment proof without dispute context? → PAYMENT
-6. None of the above and no billing relevance? → OTHER
+4. Is customer sending a PO, purchase order, or dispute follow-up document tied to an invoice (not a remittance)? → DISPUTE
+5. Is customer proactively submitting payment proof or a payment notification (amount, UTR, receipt, remittance) without dispute context? → PAYMENT (invoice number not required)
+6. Does email mention payment, remittance, UTR, amount, or billing settlement with no dispute signals? → PAYMENT, not OTHER
+7. None of the above and truly no billing relevance (greetings, marketing, spam)? → OTHER
 
 ================================================================================
 CATEGORY DEFINITIONS
 ================================================================================
 
 PAYMENT:
-Proactive payment proof or remittance advice to settle an invoice under normal billing. No disagreement.
+Proactive payment proof, remittance advice, or payment notification (amount, UTR, reference number, receipt) under normal billing. May or may not include an invoice number. No disagreement.
 
 DISPUTE:
 Any billing disagreement, invoice correction request, duplicate invoice claim, quality/delivery complaint, payment-already-made claim, payment-not-reflected claim, OR any follow-up to an existing dispute (including sending purchase orders, UTRs, receipts, or other documents requested by the AR/dispute team).
@@ -75,6 +83,12 @@ CORRECT: DISPUTE (customer is contesting that payment was not applied)
 
 WRONG: Short reply with only an attachment → OTHER
 CORRECT: DISPUTE if invoice is mentioned in subject/body/attachment or subject says dispute
+
+WRONG: Subject "payment" + body "payment of 12,00,000 is done. Reference no: UTR7667" → OTHER
+CORRECT: PAYMENT (payment notification with amount and UTR; no dispute or contest language)
+
+WRONG: Subject "payment" + body "payment of 12,00,000 done by amazon" → OTHER because no invoice
+CORRECT: PAYMENT (subject and body have clear payment/billing context; invoice not required)
 
 ================================================================================
 FEW-SHOT EXAMPLES
@@ -125,6 +139,20 @@ ATTACHMENT CONTENT:
 Reasoning: No invoice, no billing, no dispute or payment context.
 Classification: OTHER
 
+Example 8 (PAYMENT) — amount + UTR, no invoice:
+SUBJECT: payment
+EMAIL BODY: payment of 12,00,000 is done by amazon. Reference no : UTR7667
+ATTACHMENT CONTENT:
+Reasoning: Subject is "payment". Body reports a completed payment with amount and UTR reference. No dispute subject, no contest language, not replying to overdue notice (RULE 5). Invoice not required.
+Classification: PAYMENT
+
+Example 9 (PAYMENT) — amount only, no invoice or UTR:
+SUBJECT: payment
+EMAIL BODY: payment of 12,00,000 done by amazon
+ATTACHMENT CONTENT:
+Reasoning: Subject and body clearly describe a payment notification with amount and payer. No dispute signals. Billing/payment context present — must not be OTHER (RULE 6).
+Classification: PAYMENT
+
 ================================================================================
 OUTPUT REQUIREMENTS
 ================================================================================
@@ -133,7 +161,7 @@ Return JSON with:
 - confidence: 0.0 to 100.0
 - reasoning: list of strings citing which rules/examples applied
 
-Before returning OTHER, explicitly confirm in reasoning that RULE 1 did not apply and no invoice number was found.
+Before returning OTHER, explicitly confirm in reasoning that RULE 1 did not apply AND the email has no payment, remittance, UTR, amount, invoice, or other billing context. Missing an invoice number alone is NOT sufficient reason for OTHER.
 
 Email Content for Classification:
 {email_content}
