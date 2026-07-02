@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.11-slim-bookworm
 
 # Copy uv binary from the official image (pin to a stable version to avoid latest checks)
 COPY --from=ghcr.io/astral-sh/uv:0.5.21 /uv /uvx /bin/
@@ -9,11 +9,18 @@ ENV FLAGS_use_mkldnn=0
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libgomp1 \
-    libgl1 \
-    libglib2.0-0 \
-    && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    set -eux; \
+    if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+      sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
+    fi; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      libgomp1 \
+      libgl1 \
+      libglib2.0-0; \
+    rm -rf /var/lib/apt/lists/*
 
 # Install dependencies using uv sync (caching the lock file details)
 RUN --mount=type=cache,target=/root/.cache/uv \
