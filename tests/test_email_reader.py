@@ -34,7 +34,7 @@ def mock_settings():
             }
         ),
         GMAIL_TOKEN_PATH="token.json",
-        EMAIL_POLLING_INTERVAL_SECONDS=300,
+        EMAIL_POLLING_INTERVAL_SECONDS=30,
         EMAIL_POLLING_ENABLED=True,
     )
 

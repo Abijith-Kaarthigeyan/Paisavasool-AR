@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -74,7 +75,7 @@ def test_ocr_failure_raises_extraction_exception():
     native.extract.return_value = ""
 
     ocr = MagicMock()
-    ocr.extract.side_effect = RuntimeError("PaddleOCR model load failed")
+    ocr.extract.side_effect = RuntimeError("Tesseract not found")
 
     extractor = DocumentExtractor(native=native, ocr=ocr)
 
@@ -108,32 +109,32 @@ def test_multipage_ocr_preserves_order():
 
     converter.convert.side_effect = _convert
 
-    mock_ocr_engine = MagicMock()
+    call_count = 0
 
     def _ocr_side_effect(_img, **kwargs):
-        _ocr_side_effect.calls += 1
-        page_num = _ocr_side_effect.calls
+        nonlocal call_count
+        call_count += 1
+        return f"Page {call_count} text"
 
-        class MockResult:
-            json = {"res": {"rec_texts": [f"Page {page_num} text"]}}
-
-        return [MockResult()]
-
-    _ocr_side_effect.calls = 0
-    mock_ocr_engine.predict.side_effect = _ocr_side_effect
+    mock_image = MagicMock()
+    mock_image.__enter__ = MagicMock(return_value=mock_image)
+    mock_image.__exit__ = MagicMock(return_value=False)
 
     with (
         patch(
-            "src.core.extractors.ocr_extractor._get_ocr_engine",
-            return_value=mock_ocr_engine,
+            "src.core.extractors.ocr_extractor.Image.open",
+            return_value=mock_image,
         ),
-        patch("src.core.extractors.ocr_extractor.cv2.imread", return_value=MagicMock()),
+        patch(
+            "src.core.extractors.ocr_extractor.pytesseract.image_to_string",
+            side_effect=_ocr_side_effect,
+        ) as mock_ocr,
     ):
         extractor = OCRExtractor(converter=converter)
         result = extractor.extract(b"multipage pdf")
 
     assert result == "Page 1 text\nPage 2 text\nPage 3 text"
-    assert mock_ocr_engine.predict.call_count == 3
+    assert mock_ocr.call_count == 3
 
 
 def test_temp_directory_cleaned_up():
@@ -141,22 +142,14 @@ def test_temp_directory_cleaned_up():
     converter = MagicMock()
     converter.convert.return_value = iter([])
 
-    mock_ocr_engine = MagicMock()
-
     mock_temp_dir = MagicMock()
     mock_temp_dir.__enter__ = MagicMock(return_value="/tmp/ocr_test")
     mock_temp_dir.__exit__ = MagicMock(return_value=False)
 
-    with (
-        patch(
-            "src.core.extractors.ocr_extractor._get_ocr_engine",
-            return_value=mock_ocr_engine,
-        ),
-        patch(
-            "src.core.extractors.ocr_extractor.tempfile.TemporaryDirectory",
-            return_value=mock_temp_dir,
-        ) as mock_temp_cls,
-    ):
+    with patch(
+        "src.core.extractors.ocr_extractor.tempfile.TemporaryDirectory",
+        return_value=mock_temp_dir,
+    ) as mock_temp_cls:
         extractor = OCRExtractor(converter=converter)
         result = extractor.extract(b"pdf bytes")
 
@@ -164,3 +157,10 @@ def test_temp_directory_cleaned_up():
     mock_temp_cls.assert_called_once()
     mock_temp_dir.__enter__.assert_called_once()
     mock_temp_dir.__exit__.assert_called_once()
+
+
+@pytest.mark.skipif(not shutil.which("tesseract"), reason="tesseract not installed")
+def test_tesseract_extracts_scanned_pdf():
+    pdf_bytes = Path("tests/fixtures/scanned_test.pdf").read_bytes()
+    text = OCRExtractor().extract(pdf_bytes)
+    assert len(text.strip()) >= 10

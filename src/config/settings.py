@@ -28,8 +28,8 @@ class Settings(BaseSettings):
     GMAIL_CLIENT_SECRET: str = ""
     GMAIL_TOKEN_JSON: str = ""
     GMAIL_TOKEN_PATH: str = "token.json"
-    EMAIL_POLLING_INTERVAL_SECONDS: int = 300
-    EMAIL_POLLING_ENABLED: bool = False
+    EMAIL_POLLING_INTERVAL_SECONDS: int = 30
+    EMAIL_POLLING_ENABLED: bool = True
     EMAIL_SEND_ENABLED: bool = False
     GMAIL_SENDER_EMAIL: str = ""
 

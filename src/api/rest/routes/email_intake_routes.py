@@ -52,20 +52,3 @@ async def confirm_email_manual_action(
 async def get_email_intake_metrics() -> dict[str, int]:
     """Retrieves the current email intake and routing metrics."""
     return metrics_manager.get_all_metrics()
-
-
-@router.post("/poll")
-async def trigger_email_polling(
-    current_user: TokenPayload = Depends(
-        require_roles(
-            [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
-        )
-    ),
-    email_intake_service: EmailIntakeService = Depends(get_email_intake_service),
-) -> dict[str, str]:
-    """Manually triggers Gmail polling, email classification, and routing workflow.
-
-    Accessible by finance users from the dashboard poll button.
-    """
-    await email_intake_service.process_unread_emails()
-    return {"status": "SUCCESS", "message": "Email intake polling executed."}

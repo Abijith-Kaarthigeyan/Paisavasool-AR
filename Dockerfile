@@ -5,7 +5,6 @@ COPY --from=ghcr.io/astral-sh/uv:0.5.21 /uv /uvx /bin/
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
-ENV FLAGS_use_mkldnn=0
 
 WORKDIR /app
 
@@ -17,9 +16,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     fi; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
-      libgomp1 \
-      libgl1 \
-      libglib2.0-0; \
+      tesseract-ocr \
+      tesseract-ocr-eng; \
     rm -rf /var/lib/apt/lists/*
 
 # Install dependencies using uv sync (caching the lock file details)
@@ -37,4 +35,3 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 EXPOSE 8001
 CMD ["/bin/sh", "-c", "/app/.venv/bin/alembic upgrade head && /app/.venv/bin/uvicorn main:app --host 0.0.0.0 --port 8001"]
-
