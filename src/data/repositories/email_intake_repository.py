@@ -99,6 +99,11 @@ class EmailIntakeRepository(SessionMixin):
         await self.db.flush()
         return intake
 
+    async def refresh_intake(self, intake: EmailIntake) -> EmailIntake:
+        """Reloads server-generated columns (e.g. updated_at) on the intake instance."""
+        await self.db.refresh(intake)
+        return intake
+
     async def list_manual_review(
         self, limit: int = 100, offset: int = 0
     ) -> list[EmailIntake]:

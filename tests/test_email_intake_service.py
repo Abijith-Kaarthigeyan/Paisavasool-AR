@@ -9,6 +9,7 @@ import pytest
 from jose import jwt
 from langchain_core.runnables import RunnableLambda
 
+from src.core.exceptions.business_exceptions import BusinessException
 from src.core.services.email_classification_agent import EmailIntakeClassificationAgent
 from src.core.services.email_intake_service import EmailIntakeService
 from src.core.services.raw_content_builder import RawContentBuilder
@@ -18,6 +19,7 @@ from src.handlers.http_clients.dispute_service.dispute_service_client import (
     DisputeServiceClient,
 )
 from src.schemas.email_intake import (
+    EmailIntakeManualActionRequest,
     EmailIntakeResponseSchema,
 )
 
@@ -255,6 +257,87 @@ async def test_routing_low_confidence_threshold_manual_review() -> None:
             "reason": "CONFIDENCE_BELOW_THRESHOLD",
         },
     )
+
+
+@pytest.mark.asyncio
+async def test_route_email_manual_payment_bypasses_confidence_gate() -> None:
+    """Verifies manual PAYMENT routing bypasses the confidence threshold and uses associate ID."""
+    associate_id = UUID("00000000-0000-0000-0000-0000000000aa")
+    mock_payment_service = AsyncMock()
+    mock_dispute_client = AsyncMock()
+    mock_audit_service = AsyncMock()
+
+    mock_upload = MagicMock()
+    mock_upload.id = UUID("00000000-0000-0000-0000-0000000000bb")
+    mock_payment_service.create_upload.return_value = mock_upload
+
+    intake = EmailIntake(
+        id=UUID("00000000-0000-0000-0000-000000000004"),
+        message_id="msg_manual_pay",
+        customer_email="sender@company.com",
+        classification="OTHER",
+        confidence=55.0,
+        raw_content="Ambiguous remittance",
+        routing_status="MANUAL_REVIEW",
+    )
+
+    router = RoutingService(
+        payment_upload_service=mock_payment_service,
+        dispute_service_client=mock_dispute_client,
+        audit_service=mock_audit_service,
+    )
+
+    await router.route_email_manual(
+        intake, "PAYMENT", attachments=None, user_id=associate_id
+    )
+
+    assert intake.routing_status == "MANUAL_ROUTED"
+    assert intake.payment_upload_id == mock_upload.id
+    mock_payment_service.create_upload.assert_called_once_with(
+        raw_text=intake.raw_content,
+        file_name="EMAIL_msg_manual_pay",
+        uploaded_by=associate_id,
+    )
+    mock_dispute_client.create_case.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_route_email_manual_dispute_sets_case_id() -> None:
+    """Verifies manual DISPUTE routing creates a dispute case and sets MANUAL_ROUTED."""
+    associate_id = UUID("00000000-0000-0000-0000-0000000000cc")
+    mock_payment_service = AsyncMock()
+    mock_dispute_client = AsyncMock()
+    mock_audit_service = AsyncMock()
+
+    mock_dispute_client.create_case.return_value = {
+        "case_id": "00000000-0000-0000-0000-0000000000dd",
+        "status": "QUEUED",
+    }
+
+    intake = EmailIntake(
+        id=UUID("00000000-0000-0000-0000-000000000005"),
+        message_id="msg_manual_dispute",
+        customer_email="sender@company.com",
+        classification="OTHER",
+        confidence=60.0,
+        raw_content="Unclear pricing issue",
+        routing_status="MANUAL_REVIEW",
+    )
+
+    router = RoutingService(
+        payment_upload_service=mock_payment_service,
+        dispute_service_client=mock_dispute_client,
+        audit_service=mock_audit_service,
+    )
+
+    await router.route_email_manual(
+        intake, "DISPUTE", attachments=[], user_id=associate_id
+    )
+
+    assert intake.routing_status == "MANUAL_ROUTED"
+    assert intake.dispute_case_id == UUID("00000000-0000-0000-0000-0000000000dd")
+    mock_dispute_client.create_case.assert_called_once()
+    mock_payment_service.create_upload.assert_not_called()
 
 
 # --- 4. Dispute Service Client Auth & Middlewares ---
@@ -513,3 +596,210 @@ async def test_process_unread_emails_dispute_fail_queues_retry(
 
         # Gmail message remains UNREAD (batchModify not called)
         mock_gmail.users().messages().batchModify.assert_not_called()
+
+
+# --- 6. Manual Review Confirm Actions ---
+def _make_manual_review_intake(**overrides) -> EmailIntake:
+    """Builds a MANUAL_REVIEW intake with sensible defaults for confirm tests."""
+    defaults = {
+        "id": UUID("00000000-0000-0000-0000-0000000000e1"),
+        "message_id": "msg_manual_review",
+        "customer_email": "sender@company.com",
+        "classification": "OTHER",
+        "confidence": 65.0,
+        "raw_content": "Needs human review",
+        "routing_status": "MANUAL_REVIEW",
+    }
+    defaults.update(overrides)
+    return EmailIntake(**defaults)
+
+
+@pytest.mark.asyncio
+async def test_confirm_manual_action_route_payment() -> None:
+    """Verifies ROUTE_PAYMENT sets payment_upload_id and MANUAL_ROUTED."""
+    associate_id = UUID("00000000-0000-0000-0000-0000000000f1")
+    intake = _make_manual_review_intake()
+
+    mock_repo = AsyncMock()
+    mock_repo.get_by_id.return_value = intake
+    mock_repo.refresh_intake = AsyncMock(side_effect=lambda item: item)
+
+    mock_routing = MagicMock()
+    mock_routing.route_email_manual = AsyncMock()
+    mock_routing.audit_service = AsyncMock()
+
+    service = EmailIntakeService(
+        classification_agent=MagicMock(),
+        routing_service=mock_routing,
+        intake_repository=mock_repo,
+    )
+
+    result = await service.confirm_manual_action(
+        intake.id,
+        EmailIntakeManualActionRequest(action="ROUTE_PAYMENT"),
+        user_id=associate_id,
+    )
+
+    assert result is intake
+    assert intake.classification == "PAYMENT"
+    mock_routing.route_email_manual.assert_called_once_with(
+        intake,
+        "PAYMENT",
+        attachments=None,
+        user_id=associate_id,
+    )
+    mock_repo.update_intake.assert_called_once_with(intake)
+    mock_repo.refresh_intake.assert_called_once_with(intake)
+    mock_repo.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_confirm_manual_action_route_dispute_fetches_attachments() -> None:
+    """Verifies ROUTE_DISPUTE re-fetches Gmail PDFs before manual routing."""
+    associate_id = UUID("00000000-0000-0000-0000-0000000000f2")
+    intake = _make_manual_review_intake(message_id="msg_dispute_fetch")
+    pdf_dtos = [
+        MagicMock(filename="invoice.pdf", mime_type="application/pdf"),
+    ]
+
+    mock_repo = AsyncMock()
+    mock_repo.get_by_id.return_value = intake
+    mock_repo.refresh_intake = AsyncMock(side_effect=lambda item: item)
+
+    mock_routing = MagicMock()
+    mock_routing.route_email_manual = AsyncMock()
+    mock_routing.audit_service = AsyncMock()
+
+    service = EmailIntakeService(
+        classification_agent=MagicMock(),
+        routing_service=mock_routing,
+        intake_repository=mock_repo,
+    )
+
+    with patch.object(
+        service, "_fetch_pdf_attachments", return_value=pdf_dtos
+    ) as mock_fetch:
+        await service.confirm_manual_action(
+            intake.id,
+            EmailIntakeManualActionRequest(action="ROUTE_DISPUTE"),
+            user_id=associate_id,
+        )
+
+    mock_fetch.assert_called_once_with("msg_dispute_fetch")
+    assert intake.classification == "DISPUTE"
+    mock_routing.route_email_manual.assert_called_once_with(
+        intake,
+        "DISPUTE",
+        attachments=pdf_dtos,
+        user_id=associate_id,
+    )
+    mock_repo.refresh_intake.assert_called_once_with(intake)
+    mock_repo.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_confirm_manual_action_dismiss() -> None:
+    """Verifies DISMISS sets DISMISSED and logs audit without downstream routing."""
+    associate_id = UUID("00000000-0000-0000-0000-0000000000f3")
+    intake = _make_manual_review_intake()
+
+    mock_repo = AsyncMock()
+    mock_repo.get_by_id.return_value = intake
+    mock_repo.refresh_intake = AsyncMock(side_effect=lambda item: item)
+
+    mock_routing = MagicMock()
+    mock_routing.route_email_manual = AsyncMock()
+    mock_routing.audit_service = AsyncMock()
+
+    service = EmailIntakeService(
+        classification_agent=MagicMock(),
+        routing_service=mock_routing,
+        intake_repository=mock_repo,
+    )
+
+    result = await service.confirm_manual_action(
+        intake.id,
+        EmailIntakeManualActionRequest(action="DISMISS", reason="Not relevant"),
+        user_id=associate_id,
+    )
+
+    assert result.routing_status == "DISMISSED"
+    mock_routing.route_email_manual.assert_not_called()
+    mock_routing.audit_service.log_event.assert_called_once_with(
+        action="EMAIL_MANUALLY_DISMISSED",
+        entity_type="EmailIntake",
+        entity_id=intake.id,
+        user_id=associate_id,
+        metadata={"reason": "Not relevant"},
+    )
+    mock_repo.update_intake.assert_called_once_with(intake)
+    mock_repo.refresh_intake.assert_called_once_with(intake)
+    mock_repo.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_confirm_manual_action_rejects_non_actionable_status() -> None:
+    """Verifies confirm returns 409 when intake is not in MANUAL_REVIEW."""
+    intake = _make_manual_review_intake(routing_status="DISMISSED")
+
+    mock_repo = AsyncMock()
+    mock_repo.get_by_id.return_value = intake
+
+    service = EmailIntakeService(
+        classification_agent=MagicMock(),
+        routing_service=MagicMock(),
+        intake_repository=mock_repo,
+    )
+
+    with pytest.raises(BusinessException) as exc_info:
+        await service.confirm_manual_action(
+            intake.id,
+            EmailIntakeManualActionRequest(action="DISMISS"),
+            user_id=UUID("00000000-0000-0000-0000-0000000000f4"),
+        )
+
+    assert exc_info.value.status_code == 409
+    mock_repo.update_intake.assert_not_called()
+    mock_repo.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_confirm_manual_action_integration_route_payment() -> None:
+    """End-to-end confirm: low-confidence MANUAL_REVIEW intake routes as PAYMENT."""
+    associate_id = UUID("00000000-0000-0000-0000-0000000000f5")
+    intake = _make_manual_review_intake(confidence=55.0, classification="DISPUTE")
+
+    mock_payment_service = AsyncMock()
+    mock_upload = MagicMock()
+    mock_upload.id = UUID("00000000-0000-0000-0000-0000000000f6")
+    mock_payment_service.create_upload.return_value = mock_upload
+
+    mock_dispute_client = AsyncMock()
+    mock_audit_service = AsyncMock()
+
+    router = RoutingService(
+        payment_upload_service=mock_payment_service,
+        dispute_service_client=mock_dispute_client,
+        audit_service=mock_audit_service,
+    )
+
+    mock_repo = AsyncMock()
+    mock_repo.get_by_id.return_value = intake
+    mock_repo.refresh_intake = AsyncMock(side_effect=lambda item: item)
+
+    service = EmailIntakeService(
+        classification_agent=MagicMock(),
+        routing_service=router,
+        intake_repository=mock_repo,
+    )
+
+    result = await service.confirm_manual_action(
+        intake.id,
+        EmailIntakeManualActionRequest(action="ROUTE_PAYMENT"),
+        user_id=associate_id,
+    )
+
+    assert result.routing_status == "MANUAL_ROUTED"
+    assert result.payment_upload_id == mock_upload.id
+    assert result.classification == "PAYMENT"
+    mock_dispute_client.create_case.assert_not_called()

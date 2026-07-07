@@ -1,8 +1,13 @@
 import base64
 import uuid
 from typing import Any
+from uuid import UUID
 
 from src.background.tasks.email_tasks import retry_dispute_case_creation_task
+from src.core.exceptions.business_exceptions import (
+    BusinessException,
+    ExtractionFailedException,
+)
 from src.core.services.audit_service import AuditService
 from src.core.services.email_classification_agent import EmailIntakeClassificationAgent
 from src.core.services.email_header_utils import extract_thread_metadata
@@ -15,7 +20,7 @@ from src.data.repositories.audit_repository import AuditRepository
 from src.data.repositories.email_intake_repository import EmailIntakeRepository
 from src.observability.logging.logger import logger
 from src.observability.metrics import metrics_manager
-from src.schemas.email_intake import EmailAttachmentDTO
+from src.schemas.email_intake import EmailAttachmentDTO, EmailIntakeManualActionRequest
 
 
 class EmailIntakeService:
@@ -400,3 +405,84 @@ class EmailIntakeService:
         return await self.intake_repository.list_manual_review(
             limit=limit, offset=offset
         )
+
+    async def confirm_manual_action(
+        self,
+        intake_id: UUID,
+        body: EmailIntakeManualActionRequest,
+        *,
+        user_id: UUID,
+    ):
+        """Applies an associate manual review action to a queued email intake."""
+        if self.intake_repository is None:
+            raise RuntimeError(
+                "EmailIntakeRepository is required for confirm operations."
+            )
+
+        intake = await self.intake_repository.get_by_id(intake_id)
+        if intake is None:
+            raise BusinessException(
+                f"Email intake {intake_id} not found.", status_code=404
+            )
+
+        if intake.routing_status != "MANUAL_REVIEW":
+            raise BusinessException(
+                f"Email intake {intake_id} is not actionable "
+                f"(status={intake.routing_status}).",
+                status_code=409,
+            )
+
+        if body.action == "DISMISS":
+            intake.routing_status = "DISMISSED"
+            metadata: dict[str, str] = {}
+            if body.reason:
+                metadata["reason"] = body.reason
+            await self.routing_service.audit_service.log_event(
+                action="EMAIL_MANUALLY_DISMISSED",
+                entity_type="EmailIntake",
+                entity_id=intake.id,
+                user_id=user_id,
+                metadata=metadata,
+            )
+        else:
+            classification = (
+                "PAYMENT" if body.action == "ROUTE_PAYMENT" else "DISPUTE"
+            )
+            intake.classification = classification
+
+            attachments: list[EmailAttachmentDTO] | None = None
+            if classification == "DISPUTE":
+                try:
+                    attachments = self._fetch_pdf_attachments(intake.message_id)
+                except Exception as e:
+                    logger.error(
+                        "Failed to re-fetch Gmail attachments for message %s: %s",
+                        intake.message_id,
+                        e,
+                    )
+                    raise ExtractionFailedException(
+                        f"Failed to fetch email attachments from Gmail: {e}"
+                    ) from e
+
+            await self.routing_service.route_email_manual(
+                intake,
+                classification,
+                attachments=attachments,
+                user_id=user_id,
+            )
+
+        await self.intake_repository.update_intake(intake)
+        await self.intake_repository.refresh_intake(intake)
+        return intake
+
+    def _fetch_pdf_attachments(self, message_id: str) -> list[EmailAttachmentDTO]:
+        """Re-fetches PDF attachments from Gmail for manual dispute routing."""
+        service = self._get_gmail_service()
+        msg = (
+            service.users()
+            .messages()
+            .get(userId="me", id=message_id, format="full")
+            .execute()
+        )
+        _, _, pdf_attachments = self._extract_email_elements(service, msg)
+        return pdf_attachments

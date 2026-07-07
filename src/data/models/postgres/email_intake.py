@@ -20,7 +20,7 @@ class EmailIntake(Base):
         classification: Classification result (PAYMENT, DISPUTE, OTHER).
         confidence: Classification confidence score (0.0 to 100.0).
         reasoning: JSON array detailing the reasoning behind the classification.
-        routing_status: Current routing status (PENDING, AUTO_ROUTED, LOW_CONFIDENCE_ROUTED, MANUAL_REVIEW, FAILED).
+        routing_status: Current routing status (PENDING, AUTO_ROUTED, LOW_CONFIDENCE_ROUTED, MANUAL_REVIEW, MANUAL_ROUTED, DISMISSED, FAILED).
         dispute_case_id: Resolved dispute case ID if routed to Dispute Service.
         payment_upload_id: Resolved payment upload ID if routed to Payment upload workflow.
         error_message: Detailed error message if routing or classification failed.

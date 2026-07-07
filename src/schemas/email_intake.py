@@ -64,6 +64,15 @@ class EmailIntakeResponseSchema(BaseModel):
     )
 
 
+class EmailIntakeManualActionRequest(BaseModel):
+    """Request body for associate manual review actions on an email intake."""
+
+    action: Literal["ROUTE_PAYMENT", "ROUTE_DISPUTE", "DISMISS"]
+    reason: str | None = Field(
+        None, description="Optional notes for audit when dismissing."
+    )
+
+
 class EmailIntakeDetailsResponse(BaseModel):
     """Schema for returning EmailIntake record details to client/frontend."""
 
