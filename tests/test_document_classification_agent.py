@@ -121,6 +121,68 @@ async def test_document_classification_agent_gemini_fallback(
 
 
 @pytest.mark.asyncio
+@patch("src.core.services.document_classification_agent.ChatOpenAI")
+@patch("src.core.services.document_classification_agent.ChatGoogleGenerativeAI")
+async def test_document_classification_agent_groq_fallback(
+    mock_chat_gemini: MagicMock,
+    mock_chat_openai: MagicMock,
+) -> None:
+    fake_runnable_or = make_fake_runnable(raise_err=True)
+    mock_llm_or = MagicMock()
+    mock_llm_or.with_structured_output.return_value = fake_runnable_or
+    mock_chat_openai.return_value = mock_llm_or
+
+    fake_runnable_gem = make_fake_runnable(raise_err=True)
+    mock_llm_gem = MagicMock()
+    mock_llm_gem.with_structured_output.return_value = fake_runnable_gem
+    mock_chat_gemini.return_value = mock_llm_gem
+
+    fake_runnable_groq = make_fake_runnable(
+        response=DocumentClassificationSchema(
+            document_type="INVOICE",
+            confidence=88.0,
+            reasoning=["invoice number detected via groq"],
+        )
+    )
+    mock_llm_groq = MagicMock()
+    mock_llm_groq.with_structured_output.return_value = fake_runnable_groq
+
+    def chat_openai_side_effect(**kwargs: Any) -> MagicMock:
+        if kwargs.get("openai_api_base") == "https://api.groq.com/openai/v1":
+            return mock_llm_groq
+        return mock_llm_or
+
+    mock_chat_openai.side_effect = chat_openai_side_effect
+
+    with patch(
+        "src.core.services.document_classification_agent.settings"
+    ) as mock_settings:
+        mock_settings.OPENROUTER_API_KEY = "sk-or-v1-testkey"
+        mock_settings.GEMINI_API_KEY = "gemini-key"
+        mock_settings.GEMINI_MODEL_NAME = "gemini-2.5-flash"
+        mock_settings.GROQ_API_KEY = "groq-key"
+        mock_settings.GROQ_MODEL_NAME = "llama-3.3-70b-versatile"
+
+        agent = DocumentClassificationAgent()
+        result = await agent.classify(
+            file_name="invoice.pdf",
+            raw_text="INV-2001\nAmount Due: 250.00",
+        )
+
+        assert result.document_type == "INVOICE"
+        assert result.confidence == 88.0
+        assert mock_chat_openai.call_count == 4
+        mock_chat_gemini.assert_called_once()
+        mock_chat_openai.assert_any_call(
+            openai_api_base="https://api.groq.com/openai/v1",
+            openai_api_key="groq-key",
+            model="llama-3.3-70b-versatile",
+            max_tokens=800,
+            temperature=0.0,
+        )
+
+
+@pytest.mark.asyncio
 @patch("src.core.services.document_classification_agent.ChatGoogleGenerativeAI")
 @patch("src.core.services.document_classification_agent.ChatOpenAI")
 async def test_document_classification_agent_all_engines_fail(
@@ -139,7 +201,12 @@ async def test_document_classification_agent_all_engines_fail(
         mock_settings.OPENROUTER_API_KEY = "sk-or-v1-testkey"
         mock_settings.GEMINI_API_KEY = "gemini-key"
         mock_settings.GEMINI_MODEL_NAME = "gemini-2.5-flash"
+        mock_settings.GROQ_API_KEY = "groq-key"
+        mock_settings.GROQ_MODEL_NAME = "llama-3.3-70b-versatile"
 
         agent = DocumentClassificationAgent()
         with pytest.raises(ValueError, match="all LLM engines unavailable"):
             await agent.classify(file_name="doc.pdf", raw_text="some text")
+
+        assert mock_chat_openai.call_count == 4
+        mock_chat_gemini.assert_called_once()

@@ -17,7 +17,7 @@ class EmailIntakeClassificationAgent:
     """Agent responsible for classifying incoming AR emails into PAYMENT, DISPUTE, or OTHER.
 
     Uses OpenRouter with Gemini 2.5 Flash as primary, fallbacking through DeepSeek and Qwen,
-    and finally falling back to Direct Gemini.
+    then Direct Gemini, and finally Groq.
     """
 
     def __init__(self) -> None:
@@ -116,7 +116,37 @@ class EmailIntakeClassificationAgent:
                     "Direct Gemini API fallback classification failed: %s", str(e)
                 )
 
-        # 3. All failed or no keys configured
+        # 3. Fallback to Groq
+        groq_key = settings.GROQ_API_KEY
+        if (
+            groq_key
+            and not groq_key.startswith("mock-")
+            and groq_key.strip() != ""
+        ):
+            try:
+                logger.info(
+                    "Attempting Groq API fallback with model: %s",
+                    settings.GROQ_MODEL_NAME,
+                )
+                llm = ChatOpenAI(
+                    openai_api_base="https://api.groq.com/openai/v1",
+                    openai_api_key=groq_key.strip(),
+                    model=settings.GROQ_MODEL_NAME,
+                    max_tokens=800,
+                    temperature=0.0,
+                )
+                structured_llm = llm.with_structured_output(EmailIntakeResponseSchema)
+                prompt = ChatPromptTemplate.from_template(self.system_prompt_template)
+                chain = prompt | structured_llm
+
+                result = await chain.ainvoke({"email_content": raw_content})
+                if result:
+                    logger.info("Groq API fallback classification succeeded.")
+                    return result
+            except Exception as e:
+                logger.error("Groq API fallback classification failed: %s", str(e))
+
+        # 4. All failed or no keys configured
         logger.error("No valid LLM configurations succeeded or keys are missing/mock.")
         raise ValueError(
             "Email classification agent failed: all LLM engines unavailable."

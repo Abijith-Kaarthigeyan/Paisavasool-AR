@@ -374,7 +374,37 @@ async def ai_extraction_node(
         except Exception as e:
             logger.error("Direct Gemini API fallback extraction failed: %s", str(e))
 
-    # 3. Everything failed or no keys configured
+    # 3. Fallback to Groq API if configured
+    groq_key = settings.GROQ_API_KEY
+    if (
+        groq_key
+        and not groq_key.startswith("mock-")
+        and groq_key.strip() != ""
+    ):
+        try:
+            logger.info(
+                "Attempting Groq API fallback with model: %s",
+                settings.GROQ_MODEL_NAME,
+            )
+            llm = ChatOpenAI(
+                openai_api_base="https://api.groq.com/openai/v1",
+                openai_api_key=groq_key.strip(),
+                model=settings.GROQ_MODEL_NAME,
+                max_tokens=1000,
+                temperature=0.0,
+            )
+            structured_llm = llm.with_structured_output(ExtractedInvoiceSchema)
+            prompt = ChatPromptTemplate.from_template(EXTRACTION_PROMPT)
+            chain = prompt | structured_llm
+
+            result = await chain.ainvoke({"invoice_text": state.raw_text})
+            extracted = result.model_dump()
+            logger.info("Groq API fallback extraction succeeded.")
+            return {"extracted_invoice": extracted}
+        except Exception as e:
+            logger.error("Groq API fallback extraction failed: %s", str(e))
+
+    # 4. Everything failed or no keys configured
     logger.error("No valid LLM configurations succeeded or keys are missing/mock.")
     return {"review_required": True, "review_reason": "LLM_UNAVAILABLE"}
 

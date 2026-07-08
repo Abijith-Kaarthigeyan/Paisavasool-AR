@@ -52,7 +52,8 @@ def _build_heuristic_hints(file_name: str, raw_text: str) -> str:
 class DocumentClassificationAgent:
     """Classifies uploaded PDF documents into INVOICE, PAYMENT, or UNKNOWN.
 
-    Mirrors EmailIntakeClassificationAgent with OpenRouter fallback chain and direct Gemini.
+    Mirrors EmailIntakeClassificationAgent with OpenRouter fallback chain,
+    direct Gemini, and Groq.
     """
 
     def __init__(self) -> None:
@@ -162,6 +163,41 @@ class DocumentClassificationAgent:
                 logger.error(
                     "Direct Gemini API document classification fallback failed: %s",
                     str(e),
+                )
+
+        groq_key = settings.GROQ_API_KEY
+        if (
+            groq_key
+            and not groq_key.startswith("mock-")
+            and groq_key.strip() != ""
+        ):
+            try:
+                logger.info(
+                    "Attempting Groq API fallback for document classification: %s",
+                    settings.GROQ_MODEL_NAME,
+                )
+                llm = ChatOpenAI(
+                    openai_api_base="https://api.groq.com/openai/v1",
+                    openai_api_key=groq_key.strip(),
+                    model=settings.GROQ_MODEL_NAME,
+                    max_tokens=800,
+                    temperature=0.0,
+                )
+                structured_llm = llm.with_structured_output(
+                    DocumentClassificationSchema
+                )
+                prompt = ChatPromptTemplate.from_template(self.system_prompt_template)
+                chain = prompt | structured_llm
+
+                result = await chain.ainvoke(prompt_vars)
+                if result:
+                    logger.info(
+                        "Groq API document classification fallback succeeded."
+                    )
+                    return result
+            except Exception as e:
+                logger.error(
+                    "Groq API document classification fallback failed: %s", str(e)
                 )
 
         logger.error(
