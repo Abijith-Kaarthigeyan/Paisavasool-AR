@@ -47,11 +47,12 @@ class EmailIntakeService:
         """Builds and returns the Gmail API client."""
         return get_gmail_service()
 
-    async def process_unread_emails(self) -> None:
+    async def process_unread_emails(self) -> dict[str, int]:
         """Connects to Gmail, scans for unread emails, classifies, and routes them.
 
         Processes each email within its own database transaction scope to isolate failures.
         """
+        result = {"unread_found": 0, "processed": 0, "skipped": 0, "failed": 0}
         logger.info("Starting email intake scan...")
         try:
             service = self._get_gmail_service()
@@ -61,12 +62,13 @@ class EmailIntakeService:
             messages = results.get("messages", [])
         except Exception as e:
             logger.error("Failed to retrieve unread messages from Gmail: %s", e)
-            return
+            return result
 
         if not messages:
             logger.info("No unread emails found in inbox.")
-            return
+            return result
 
+        result["unread_found"] = len(messages)
         logger.info("Found %d unread emails to process.", len(messages))
 
         for msg_info in messages:
@@ -94,6 +96,7 @@ class EmailIntakeService:
                     )
                     await intake_repo.commit()
                     self._mark_as_read(service, message_id)
+                    result["skipped"] += 1
                     continue
 
             # 2. Fetch full message details
@@ -121,6 +124,7 @@ class EmailIntakeService:
                 logger.error(
                     "Gmail API error fetching email details for %s: %s", message_id, e
                 )
+                result["failed"] += 1
                 continue
 
             # Log received event
@@ -168,6 +172,7 @@ class EmailIntakeService:
                         },
                     )
                     await audit_repo.commit()
+                result["failed"] += 1
                 continue
 
             # 4. Process intake, classification, and routing in separate transaction
@@ -207,10 +212,12 @@ class EmailIntakeService:
 
                 try:
                     # 5. Classification
-                    result = await self.classification_agent.classify(raw_content)
-                    intake.classification = result.document_type
-                    intake.confidence = result.confidence
-                    intake.reasoning = result.model_dump()["reasoning"]
+                    classification = await self.classification_agent.classify(
+                        raw_content
+                    )
+                    intake.classification = classification.document_type
+                    intake.confidence = classification.confidence
+                    intake.reasoning = classification.model_dump()["reasoning"]
 
                     await audit_service.log_event(
                         action="EMAIL_CLASSIFIED",
@@ -218,8 +225,8 @@ class EmailIntakeService:
                         entity_id=intake_id,
                         user_id=SYSTEM_USER_ID,
                         metadata={
-                            "classification": result.document_type,
-                            "confidence": result.confidence,
+                            "classification": classification.document_type,
+                            "confidence": classification.confidence,
                         },
                     )
 
@@ -236,6 +243,7 @@ class EmailIntakeService:
                         "Successfully completed intake, classification, and routing for message %s",
                         message_id,
                     )
+                    result["processed"] += 1
 
                 except Exception as route_err:
                     await intake_repo.rollback()
@@ -268,6 +276,9 @@ class EmailIntakeService:
                                 metrics_manager.increment(
                                     "classification_failures_total"
                                 )
+                    result["failed"] += 1
+
+        return result
 
     def _extract_email_elements(
         self, service: Any, msg: dict

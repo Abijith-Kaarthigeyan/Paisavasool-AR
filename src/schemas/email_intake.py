@@ -73,6 +73,15 @@ class EmailIntakeManualActionRequest(BaseModel):
     )
 
 
+class EmailPollResponse(BaseModel):
+    """Result of a manual Gmail inbox poll."""
+
+    unread_found: int = Field(..., description="Unread messages found in Gmail.")
+    processed: int = Field(..., description="Emails fully classified and routed.")
+    skipped: int = Field(..., description="Emails skipped (already processed).")
+    failed: int = Field(..., description="Emails that failed extraction or routing.")
+
+
 class EmailIntakeDetailsResponse(BaseModel):
     """Schema for returning EmailIntake record details to client/frontend."""
 

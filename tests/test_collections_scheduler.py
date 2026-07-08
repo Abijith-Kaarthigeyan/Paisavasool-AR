@@ -346,6 +346,59 @@ async def test_scheduler_daily_aging_idempotency(
 
 
 @pytest.mark.asyncio
+async def test_scheduler_daily_aging_preserves_snapshot_after_partial_payment(
+    db_session: AsyncSession, seed_scheduler_data
+):
+    """Aging must keep the contacted-amount baseline after a partial payment.
+
+    Collected/effectiveness metrics are snapshot - live outstanding. Rewriting the
+    snapshot to the post-payment balance would zero those dashboard widgets.
+    """
+    import unittest.mock
+
+    inv = seed_scheduler_data["invoices"]["overdue"]
+    cust = seed_scheduler_data["customer"]
+    assoc = seed_scheduler_data["associate"]
+    mgr = seed_scheduler_data["manager"]
+
+    case = CollectionCase(
+        invoice_id=inv.id,
+        customer_id=cust.id,
+        outstanding_amount_snapshot=10000.00,
+        aging_bucket="0-30",
+        priority="LOW",
+        status="IN_PROGRESS",
+        assigned_to=assoc.id,
+        manager_id=mgr.id,
+    )
+    db_session.add(case)
+    await db_session.flush()
+
+    # Simulate partial payment reducing live outstanding only
+    inv.outstanding_amount = 6000.00
+    inv.status = "PARTIALLY_PAID"
+    await db_session.flush()
+
+    with (
+        unittest.mock.patch(
+            "src.data.clients.postgres_client.AsyncSessionLocal",
+            return_value=db_session,
+        ),
+        unittest.mock.patch(
+            "src.data.repositories.user_repository.UserRepository.get_active_finance_associates",
+            new_callable=unittest.mock.AsyncMock,
+        ) as mock_get_associates,
+    ):
+        mock_get_associates.return_value = [seed_scheduler_data["associate"]]
+        await run_daily_aging_async("test-partial-pay-aging")
+
+    await db_session.refresh(case)
+    assert float(case.outstanding_amount_snapshot) == 10000.00
+    collected = float(case.outstanding_amount_snapshot) - float(inv.outstanding_amount)
+    assert collected == 4000.00
+
+
+@pytest.mark.asyncio
 async def test_scheduler_promise_monitoring_escalates_broken(
     db_session: AsyncSession, seed_scheduler_data
 ):

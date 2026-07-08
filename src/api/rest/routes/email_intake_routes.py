@@ -10,6 +10,7 @@ from src.schemas.auth import RoleName, TokenPayload
 from src.schemas.email_intake import (
     EmailIntakeDetailsResponse,
     EmailIntakeManualActionRequest,
+    EmailPollResponse,
 )
 
 router = APIRouter(prefix="/emails", tags=["Email Intake Management"])
@@ -30,6 +31,18 @@ async def list_manual_review_emails(
     """
     items = await email_intake_service.list_manual_review(limit=limit, offset=offset)
     return [EmailIntakeDetailsResponse.model_validate(item) for item in items]
+
+
+@router.post("/poll", response_model=EmailPollResponse)
+async def poll_inbox(
+    current_user: TokenPayload = Depends(
+        require_roles([RoleName.FINANCE_ASSOCIATE, RoleName.FINANCE_MANAGER])
+    ),
+    email_intake_service: EmailIntakeService = Depends(get_email_intake_service),
+) -> EmailPollResponse:
+    """Manually poll Gmail for unread emails and process them."""
+    counts = await email_intake_service.process_unread_emails()
+    return EmailPollResponse.model_validate(counts)
 
 
 @router.post("/{intake_id}/confirm", response_model=EmailIntakeDetailsResponse)

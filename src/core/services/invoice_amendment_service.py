@@ -310,7 +310,12 @@ class InvoiceAmendmentService:
                 )
         else:
             old_bucket = case.aging_bucket
-            case.outstanding_amount_snapshot = float(invoice.outstanding_amount)
+            # Never lower the contacted-amount baseline (used for collected/
+            # effectiveness). Raise it only when the amendment increases debt.
+            case.outstanding_amount_snapshot = max(
+                float(case.outstanding_amount_snapshot),
+                float(invoice.outstanding_amount),
+            )
             case.aging_bucket = bucket
             case.priority = priority
             if case.status == "CLOSED":

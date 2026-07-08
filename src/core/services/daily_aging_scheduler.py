@@ -77,30 +77,27 @@ class DailyAgingScheduler:
                         aging_bucket=bucket,
                         priority=priority,
                     )
-                else:
-                    case.outstanding_amount_snapshot = float(invoice.outstanding_amount)
+                elif case.aging_bucket != bucket:
+                    # Preserve outstanding_amount_snapshot: it is the "amount contacted"
+                    # baseline for collected/effectiveness. Overwriting it to the live
+                    # outstanding after payments zeros dashboard metrics.
+                    old_bucket = case.aging_bucket
+                    case.aging_bucket = bucket
+                    case.priority = priority
+                    await self.case_repo.update_collection_case(case)
 
-                    if case.aging_bucket != bucket:
-                        old_bucket = case.aging_bucket
-                        case.aging_bucket = bucket
-                        case.priority = priority
-                        await self.case_repo.update_collection_case(case)
-
-                        await self.activity_service.create_activity(
-                            collection_case_id=case.id,
-                            activity_type="AGING_BUCKET_CHANGED",
-                            notes=f"Aging bucket changed from {old_bucket} to {bucket}.",
-                        )
-                        await self.audit_service.log_event(
-                            action="AGING_BUCKET_CHANGED",
-                            entity_type="CollectionCase",
-                            entity_id=case.id,
-                            user_id=UUID("00000000-0000-0000-0000-000000000001"),
-                            metadata={"old_bucket": old_bucket, "new_bucket": bucket},
-                        )
-            elif case:
-                case.outstanding_amount_snapshot = float(invoice.outstanding_amount)
-                await self.case_repo.update_collection_case(case)
+                    await self.activity_service.create_activity(
+                        collection_case_id=case.id,
+                        activity_type="AGING_BUCKET_CHANGED",
+                        notes=f"Aging bucket changed from {old_bucket} to {bucket}.",
+                    )
+                    await self.audit_service.log_event(
+                        action="AGING_BUCKET_CHANGED",
+                        entity_type="CollectionCase",
+                        entity_id=case.id,
+                        user_id=UUID("00000000-0000-0000-0000-000000000001"),
+                        metadata={"old_bucket": old_bucket, "new_bucket": bucket},
+                    )
 
             processed_count += 1
 
