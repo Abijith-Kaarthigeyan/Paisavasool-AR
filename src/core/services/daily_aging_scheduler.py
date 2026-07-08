@@ -113,9 +113,9 @@ class DailyAgingScheduler:
             "invoices_reconciled": 0,
         }
 
-        results["invoices_reconciled"] = (
-            await self.invoice_repo.reconcile_fully_paid_statuses()
-        )
+        results[
+            "invoices_reconciled"
+        ] = await self.invoice_repo.reconcile_fully_paid_statuses()
         if results["invoices_reconciled"]:
             logger.info(
                 "Reconciled %s invoice(s) with zero outstanding to PAID",

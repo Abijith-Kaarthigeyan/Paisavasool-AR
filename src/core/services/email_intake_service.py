@@ -146,8 +146,8 @@ class EmailIntakeService:
 
             # 3. Extract text content (body and PDF attachments)
             try:
-                body_text, attachment_text, pdf_attachments = self._extract_email_elements(
-                    service, msg
+                body_text, attachment_text, pdf_attachments = (
+                    self._extract_email_elements(service, msg)
                 )
                 raw_content = RawContentBuilder.build(
                     subject=subject,
@@ -378,7 +378,9 @@ class EmailIntakeService:
                             EmailAttachmentDTO(
                                 filename=filename,
                                 mime_type="application/pdf",
-                                content_base64=base64.b64encode(pdf_bytes).decode("ascii"),
+                                content_base64=base64.b64encode(pdf_bytes).decode(
+                                    "ascii"
+                                ),
                             )
                         )
                         pdf_text = PDFExtractionService.extract_text(pdf_bytes)
@@ -456,9 +458,7 @@ class EmailIntakeService:
                 metadata=metadata,
             )
         else:
-            classification = (
-                "PAYMENT" if body.action == "ROUTE_PAYMENT" else "DISPUTE"
-            )
+            classification = "PAYMENT" if body.action == "ROUTE_PAYMENT" else "DISPUTE"
             intake.classification = classification
 
             attachments: list[EmailAttachmentDTO] | None = None

@@ -166,11 +166,7 @@ class DocumentClassificationAgent:
                 )
 
         groq_key = settings.GROQ_API_KEY
-        if (
-            groq_key
-            and not groq_key.startswith("mock-")
-            and groq_key.strip() != ""
-        ):
+        if groq_key and not groq_key.startswith("mock-") and groq_key.strip() != "":
             try:
                 logger.info(
                     "Attempting Groq API fallback for document classification: %s",
@@ -191,9 +187,7 @@ class DocumentClassificationAgent:
 
                 result = await chain.ainvoke(prompt_vars)
                 if result:
-                    logger.info(
-                        "Groq API document classification fallback succeeded."
-                    )
+                    logger.info("Groq API document classification fallback succeeded.")
                     return result
             except Exception as e:
                 logger.error(

@@ -247,11 +247,7 @@ class PaymentMatchingWorkflow:
                 logger.error("Direct Gemini payment extraction failed: %s", str(e))
 
         groq_key = settings.GROQ_API_KEY
-        if (
-            groq_key
-            and not groq_key.startswith("mock-")
-            and groq_key.strip() != ""
-        ):
+        if groq_key and not groq_key.startswith("mock-") and groq_key.strip() != "":
             try:
                 logger.info(
                     "Attempting Groq API fallback for payment extraction with model: %s",

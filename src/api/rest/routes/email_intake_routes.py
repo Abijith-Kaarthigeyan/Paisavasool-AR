@@ -20,9 +20,7 @@ router = APIRouter(prefix="/emails", tags=["Email Intake Management"])
 async def list_manual_review_emails(
     limit: int = 100,
     offset: int = 0,
-    current_user: TokenPayload = Depends(
-        require_roles([RoleName.FINANCE_ASSOCIATE])
-    ),
+    current_user: TokenPayload = Depends(require_roles([RoleName.FINANCE_ASSOCIATE])),
     email_intake_service: EmailIntakeService = Depends(get_email_intake_service),
 ) -> list[EmailIntakeDetailsResponse]:
     """Retrieves all email intake records currently in MANUAL_REVIEW status.
@@ -49,9 +47,7 @@ async def poll_inbox(
 async def confirm_email_manual_action(
     intake_id: UUID,
     body: EmailIntakeManualActionRequest,
-    current_user: TokenPayload = Depends(
-        require_roles([RoleName.FINANCE_ASSOCIATE])
-    ),
+    current_user: TokenPayload = Depends(require_roles([RoleName.FINANCE_ASSOCIATE])),
     email_intake_service: EmailIntakeService = Depends(get_email_intake_service),
 ) -> EmailIntakeDetailsResponse:
     """Confirms a manual review action (route or dismiss) on a queued email intake."""
