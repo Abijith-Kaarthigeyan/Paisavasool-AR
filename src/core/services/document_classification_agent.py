@@ -6,6 +6,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
 
 from src.config.settings import settings
+from src.core.llm.groq_keys import iter_groq_api_keys
 from src.observability.logging.logger import logger
 from src.schemas.document_upload import DocumentClassificationSchema
 
@@ -53,7 +54,7 @@ class DocumentClassificationAgent:
     """Classifies uploaded PDF documents into INVOICE, PAYMENT, or UNKNOWN.
 
     Mirrors EmailIntakeClassificationAgent with OpenRouter fallback chain,
-    direct Gemini, and Groq.
+    direct Gemini, and Groq (primary key, then Groq API 2 key).
     """
 
     def __init__(self) -> None:
@@ -165,16 +166,16 @@ class DocumentClassificationAgent:
                     str(e),
                 )
 
-        groq_key = settings.GROQ_API_KEY
-        if groq_key and not groq_key.startswith("mock-") and groq_key.strip() != "":
+        for groq_label, groq_key in iter_groq_api_keys():
             try:
                 logger.info(
-                    "Attempting Groq API fallback for document classification: %s",
+                    "Attempting %s fallback for document classification: %s",
+                    groq_label,
                     settings.GROQ_MODEL_NAME,
                 )
                 llm = ChatOpenAI(
                     openai_api_base="https://api.groq.com/openai/v1",
-                    openai_api_key=groq_key.strip(),
+                    openai_api_key=groq_key,
                     model=settings.GROQ_MODEL_NAME,
                     max_tokens=800,
                     temperature=0.0,
@@ -187,11 +188,15 @@ class DocumentClassificationAgent:
 
                 result = await chain.ainvoke(prompt_vars)
                 if result:
-                    logger.info("Groq API document classification fallback succeeded.")
+                    logger.info(
+                        "%s document classification fallback succeeded.", groq_label
+                    )
                     return result
             except Exception as e:
                 logger.error(
-                    "Groq API document classification fallback failed: %s", str(e)
+                    "%s document classification fallback failed: %s",
+                    groq_label,
+                    str(e),
                 )
 
         logger.error(

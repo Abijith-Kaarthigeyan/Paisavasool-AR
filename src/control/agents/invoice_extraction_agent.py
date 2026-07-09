@@ -11,6 +11,7 @@ from langgraph.graph import END, StateGraph
 from pydantic import BaseModel
 
 from src.config.settings import settings
+from src.core.llm.groq_keys import iter_groq_api_keys
 from src.core.exceptions.business_exceptions import (
     ValidationException,
 )
@@ -374,17 +375,17 @@ async def ai_extraction_node(
         except Exception as e:
             logger.error("Direct Gemini API fallback extraction failed: %s", str(e))
 
-    # 3. Fallback to Groq API if configured
-    groq_key = settings.GROQ_API_KEY
-    if groq_key and not groq_key.startswith("mock-") and groq_key.strip() != "":
+    # 3. Fallback to Groq (primary key, then Groq API 2 key)
+    for groq_label, groq_key in iter_groq_api_keys():
         try:
             logger.info(
-                "Attempting Groq API fallback with model: %s",
+                "Attempting %s fallback with model: %s",
+                groq_label,
                 settings.GROQ_MODEL_NAME,
             )
             llm = ChatOpenAI(
                 openai_api_base="https://api.groq.com/openai/v1",
-                openai_api_key=groq_key.strip(),
+                openai_api_key=groq_key,
                 model=settings.GROQ_MODEL_NAME,
                 max_tokens=1000,
                 temperature=0.0,
@@ -395,10 +396,10 @@ async def ai_extraction_node(
 
             result = await chain.ainvoke({"invoice_text": state.raw_text})
             extracted = result.model_dump()
-            logger.info("Groq API fallback extraction succeeded.")
+            logger.info("%s fallback extraction succeeded.", groq_label)
             return {"extracted_invoice": extracted}
         except Exception as e:
-            logger.error("Groq API fallback extraction failed: %s", str(e))
+            logger.error("%s fallback extraction failed: %s", groq_label, str(e))
 
     # 4. Everything failed or no keys configured
     logger.error("No valid LLM configurations succeeded or keys are missing/mock.")

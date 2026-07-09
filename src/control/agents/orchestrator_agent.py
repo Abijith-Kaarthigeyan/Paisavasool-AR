@@ -10,6 +10,7 @@ from langgraph.graph import END, StateGraph
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.config.settings import settings
+from src.core.llm.groq_keys import iter_groq_api_keys
 from src.core.exceptions.business_exceptions import ValidationException
 from src.core.services.auto_approval_service import AutoApprovalService
 from src.core.services.candidate_search_service import CandidateSearchService
@@ -186,7 +187,7 @@ class PaymentMatchingWorkflow:
     # --- Node Implementations ---
 
     async def _invoke_extraction_llm(self, prompt: str) -> ExtractionOutput:
-        """Tries OpenRouter models first, then direct Gemini, then Groq."""
+        """Tries OpenRouter models first, then direct Gemini, then Groq (primary key, then Groq API 2 key)."""
         openrouter_key = settings.OPENROUTER_API_KEY
         direct_gemini_key = settings.GEMINI_API_KEY
 
@@ -246,24 +247,24 @@ class PaymentMatchingWorkflow:
             except Exception as e:
                 logger.error("Direct Gemini payment extraction failed: %s", str(e))
 
-        groq_key = settings.GROQ_API_KEY
-        if groq_key and not groq_key.startswith("mock-") and groq_key.strip() != "":
+        for groq_label, groq_key in iter_groq_api_keys():
             try:
                 logger.info(
-                    "Attempting Groq API fallback for payment extraction with model: %s",
+                    "Attempting %s fallback for payment extraction with model: %s",
+                    groq_label,
                     settings.GROQ_MODEL_NAME,
                 )
                 llm = ChatOpenAI(
                     openai_api_base="https://api.groq.com/openai/v1",
-                    openai_api_key=groq_key.strip(),
+                    openai_api_key=groq_key,
                     model=settings.GROQ_MODEL_NAME,
                     temperature=0.0,
                 ).with_structured_output(ExtractionOutput)
                 extraction = await llm.ainvoke(prompt)
-                logger.info("Groq payment extraction succeeded.")
+                logger.info("%s payment extraction succeeded.", groq_label)
                 return extraction
             except Exception as e:
-                logger.error("Groq payment extraction failed: %s", str(e))
+                logger.error("%s payment extraction failed: %s", groq_label, str(e))
 
         raise ValueError("All LLM extraction options failed or keys are missing/mock.")
 

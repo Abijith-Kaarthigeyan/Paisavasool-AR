@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL_NAME: str = "gemini-2.5-flash"
     GROQ_API_KEY: str = ""
+    GROQ_API_KEY_2: str = ""
     GROQ_MODEL_NAME: str = "llama-3.3-70b-versatile"
     OPENROUTER_API_KEY: str = ""
 

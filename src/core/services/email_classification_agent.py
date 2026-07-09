@@ -5,6 +5,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
 
 from src.config.settings import settings
+from src.core.llm.groq_keys import iter_groq_api_keys
 from src.observability.logging.logger import logger
 from src.schemas.email_intake import EmailIntakeResponseSchema
 
@@ -17,7 +18,7 @@ class EmailIntakeClassificationAgent:
     """Agent responsible for classifying incoming AR emails into PAYMENT, DISPUTE, or OTHER.
 
     Uses OpenRouter with Gemini 2.5 Flash as primary, fallbacking through DeepSeek and Qwen,
-    then Direct Gemini, and finally Groq.
+    then Direct Gemini, and finally Groq (primary key, then Groq API 2 key).
     """
 
     def __init__(self) -> None:
@@ -116,17 +117,17 @@ class EmailIntakeClassificationAgent:
                     "Direct Gemini API fallback classification failed: %s", str(e)
                 )
 
-        # 3. Fallback to Groq
-        groq_key = settings.GROQ_API_KEY
-        if groq_key and not groq_key.startswith("mock-") and groq_key.strip() != "":
+        # 3. Fallback to Groq (primary key, then Groq API 2 key)
+        for groq_label, groq_key in iter_groq_api_keys():
             try:
                 logger.info(
-                    "Attempting Groq API fallback with model: %s",
+                    "Attempting %s fallback with model: %s",
+                    groq_label,
                     settings.GROQ_MODEL_NAME,
                 )
                 llm = ChatOpenAI(
                     openai_api_base="https://api.groq.com/openai/v1",
-                    openai_api_key=groq_key.strip(),
+                    openai_api_key=groq_key,
                     model=settings.GROQ_MODEL_NAME,
                     max_tokens=800,
                     temperature=0.0,
@@ -137,10 +138,10 @@ class EmailIntakeClassificationAgent:
 
                 result = await chain.ainvoke({"email_content": raw_content})
                 if result:
-                    logger.info("Groq API fallback classification succeeded.")
+                    logger.info("%s fallback classification succeeded.", groq_label)
                     return result
             except Exception as e:
-                logger.error("Groq API fallback classification failed: %s", str(e))
+                logger.error("%s fallback classification failed: %s", groq_label, str(e))
 
         # 4. All failed or no keys configured
         logger.error("No valid LLM configurations succeeded or keys are missing/mock.")
