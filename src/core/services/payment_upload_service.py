@@ -11,8 +11,14 @@ from src.core.services.payment_matching_trigger_service import (
 )
 from src.core.services.pdf_extraction_service import PDFExtractionService
 from src.data.models.postgres.payment_upload import PaymentUpload
+from src.data.repositories.payment_match_repository import PaymentMatchRepository
+from src.data.repositories.payment_repository import PaymentRepository
 from src.data.repositories.payment_upload_repository import PaymentUploadRepository
 from src.observability.logging.logger import logger
+from src.schemas.payment_upload import (
+    MatchAllocationResponse,
+    PaymentMatchResultResponse,
+)
 
 SYSTEM_USER_ID = UUID("00000000-0000-0000-0000-000000000000")
 
@@ -25,6 +31,8 @@ class PaymentUploadService:
         payment_upload_repository: PaymentUploadRepository,
         matching_trigger_service: PaymentMatchingTriggerService,
         audit_service: AuditService,
+        payment_repository: PaymentRepository | None = None,
+        payment_match_repository: PaymentMatchRepository | None = None,
     ):
         """Initializes the service with repository and dependency services.
 
@@ -32,10 +40,14 @@ class PaymentUploadService:
             payment_upload_repository: Repository for PaymentUpload persistence.
             matching_trigger_service: Service to trigger the matching workflow.
             audit_service: Service to log audit events.
+            payment_repository: Repository for Payment lookups (match result).
+            payment_match_repository: Repository for PaymentMatch lookups (match result).
         """
         self.payment_upload_repository = payment_upload_repository
         self.matching_trigger_service = matching_trigger_service
         self.audit_service = audit_service
+        self.payment_repository = payment_repository
+        self.payment_match_repository = payment_match_repository
 
     async def create_upload(
         self,
@@ -203,10 +215,85 @@ class PaymentUploadService:
             )
         return upload
 
+    async def get_match_result(
+        self, upload_id: UUID
+    ) -> PaymentMatchResultResponse | None:
+        """Builds the payment + allocation payload for an upload, if a payment exists.
+
+        Args:
+            upload_id: The UUID of the payment upload.
+
+        Returns:
+            PaymentMatchResultResponse when a linked payment exists, otherwise None.
+        """
+        if not self.payment_repository or not self.payment_match_repository:
+            return None
+
+        payment = await self.payment_repository.get_by_upload_id(upload_id)
+        if not payment:
+            return None
+
+        matches = await self.payment_match_repository.get_matches_by_payment_id(
+            payment.id
+        )
+
+        allocations: list[MatchAllocationResponse] = []
+        allocated_amount = 0.0
+        for match in matches:
+            invoice = match.invoice
+            invoice_number = (
+                invoice.invoice_number if invoice is not None else str(match.invoice_id)
+            )
+            amount = float(match.matched_amount)
+            allocated_amount += amount
+            allocations.append(
+                MatchAllocationResponse(
+                    invoice_id=match.invoice_id,
+                    invoice_number=invoice_number,
+                    allocated_amount=amount,
+                    match_type=match.match_type,
+                    confidence_score=float(match.confidence_score),
+                )
+            )
+
+        payment_amount = float(payment.payment_amount)
+        credit_amount = round(payment_amount - allocated_amount, 2)
+        if credit_amount <= 0.01:
+            credit_amount = None
+
+        return PaymentMatchResultResponse(
+            payment_id=payment.id,
+            customer_name=payment.customer_name_original,
+            payment_reference=payment.payment_reference,
+            payment_amount=payment_amount,
+            payment_date=payment.payment_date,
+            currency=payment.currency,
+            payment_status=payment.status,
+            allocated_amount=round(allocated_amount, 2),
+            credit_amount=credit_amount,
+            allocations=allocations,
+        )
+
     async def list_uploads(
-        self, *, limit: int = 100, offset: int = 0
+        self,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+        status: str | None = None,
+        search: str | None = None,
+        uploaded_by: UUID | None = None,
     ) -> list[PaymentUpload]:
-        return await self.payment_upload_repository.list_all(limit=limit, offset=offset)
+        return await self.payment_upload_repository.list_all(
+            limit=limit,
+            offset=offset,
+            status=status,
+            search=search,
+            uploaded_by=uploaded_by,
+        )
+
+    async def list_upload_filter_options(self) -> dict[str, list[str]]:
+        uploaders = await self.payment_upload_repository.list_distinct_uploaders()
+        return {"uploaders": uploaders}
 
     async def get_upload_status(self, upload_id: UUID) -> dict:
         upload = await self.get_upload_by_id(upload_id)

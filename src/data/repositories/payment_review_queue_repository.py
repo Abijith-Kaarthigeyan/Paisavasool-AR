@@ -1,9 +1,10 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from src.data.models.postgres.customer import Customer
 from src.data.models.postgres.payment import Payment
 from src.data.models.postgres.payment_review_queue import PaymentReviewQueue
 
@@ -89,29 +90,85 @@ class PaymentReviewQueueRepository:
         )
         return list(result.scalars().all())
 
-    async def list_all(
-        self, limit: int = 100, offset: int = 0
-    ) -> list[PaymentReviewQueue]:
-        """Lists all payment reviews, sorted by creation date descending.
+    def _apply_filters(
+        self,
+        query,
+        *,
+        status: str | None = None,
+        reason: str | None = None,
+        search: str | None = None,
+        confidence: str | None = None,
+    ):
+        query = query.where(PaymentReviewQueue.is_deleted.is_(False))
 
-        Args:
-            limit: Pagination limit.
-            offset: Pagination offset.
-
-        Returns:
-            A list of PaymentReviewQueue records.
-        """
-        result = await self.db.execute(
-            select(PaymentReviewQueue)
-            .options(
-                joinedload(PaymentReviewQueue.payment).joinedload(Payment.customer)
+        if status:
+            query = query.where(PaymentReviewQueue.status == status)
+        if reason:
+            query = query.where(PaymentReviewQueue.review_reason == reason)
+        if confidence == "high":
+            query = query.where(PaymentReviewQueue.confidence >= 80)
+        elif confidence == "medium":
+            query = query.where(
+                PaymentReviewQueue.confidence >= 50,
+                PaymentReviewQueue.confidence < 80,
             )
-            .where(PaymentReviewQueue.is_deleted.is_(False))
-            .order_by(PaymentReviewQueue.created_at.desc())
+        elif confidence == "low":
+            query = query.where(PaymentReviewQueue.confidence < 50)
+
+        if search and search.strip():
+            term = f"%{search.strip()}%"
+            query = (
+                query.join(PaymentReviewQueue.payment)
+                .outerjoin(Payment.customer)
+                .where(
+                    or_(
+                        PaymentReviewQueue.review_reason.ilike(term),
+                        Customer.customer_name.ilike(term),
+                        Customer.customer_code.ilike(term),
+                    )
+                )
+            )
+
+        return query
+
+    async def list_all(
+        self,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+        status: str | None = None,
+        reason: str | None = None,
+        search: str | None = None,
+        confidence: str | None = None,
+    ) -> list[PaymentReviewQueue]:
+        """Lists payment reviews with optional filters, sorted by creation date descending."""
+        query = select(PaymentReviewQueue).options(
+            joinedload(PaymentReviewQueue.payment).joinedload(Payment.customer)
+        )
+        query = self._apply_filters(
+            query,
+            status=status,
+            reason=reason,
+            search=search,
+            confidence=confidence,
+        )
+        query = (
+            query.order_by(PaymentReviewQueue.created_at.desc())
             .limit(limit)
             .offset(offset)
         )
-        return list(result.scalars().all())
+        result = await self.db.execute(query)
+        return list(result.scalars().unique().all())
+
+    async def list_distinct_reasons(self) -> list[str]:
+        """Returns distinct review reasons for filter dropdowns."""
+        result = await self.db.execute(
+            select(PaymentReviewQueue.review_reason)
+            .where(PaymentReviewQueue.is_deleted.is_(False))
+            .distinct()
+            .order_by(PaymentReviewQueue.review_reason)
+        )
+        return [row[0] for row in result.all() if row[0]]
 
     async def update_status(
         self, review_id: UUID, status: str

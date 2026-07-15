@@ -1,5 +1,5 @@
 import random
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
 from src.core.exceptions.business_exceptions import (
@@ -8,6 +8,7 @@ from src.core.exceptions.business_exceptions import (
     ForbiddenException,
     ValidationException,
 )
+from src.core.services.aging_calculation_service import AgingCalculationService
 from src.core.services.audit_service import AuditService
 from src.core.services.collection_activity_service import CollectionActivityService
 from src.core.services.reminder_service import ReminderService
@@ -72,6 +73,52 @@ class CollectionCaseService:
 
     async def list_broken_promises(self) -> list[CollectionCase]:
         return await self.case_repo.list_broken_promises()
+
+    async def ensure_case_for_overdue_invoice(
+        self,
+        *,
+        invoice_id: UUID,
+        customer_id: UUID,
+        due_date: date,
+        outstanding_amount: float,
+        today: date | None = None,
+    ) -> CollectionCase | None:
+        """Create a collection case when an invoice is overdue and has no active case.
+
+        Idempotent: returns the existing active case when present. Returns None when
+        the invoice is still CURRENT or has no outstanding balance. Safe to call from
+        invoice upload; the daily aging scheduler remains the backfill path.
+
+        Args:
+            invoice_id: Invoice to evaluate.
+            customer_id: Customer owning the invoice.
+            due_date: Invoice due date used for aging.
+            outstanding_amount: Current outstanding balance.
+            today: Evaluation date (defaults to ``date.today()``).
+
+        Returns:
+            The created or existing active case, or None if not eligible.
+        """
+        if outstanding_amount <= 0:
+            return None
+
+        evaluation_date = today or date.today()
+        bucket = AgingCalculationService.calculate_bucket(due_date, evaluation_date)
+        if bucket == "CURRENT":
+            return None
+
+        existing = await self.case_repo.get_active_by_invoice_id(invoice_id)
+        if existing:
+            return existing
+
+        priority = AgingCalculationService.calculate_priority(bucket)
+        return await self.create_case(
+            invoice_id=invoice_id,
+            customer_id=customer_id,
+            outstanding_amount_snapshot=float(outstanding_amount),
+            aging_bucket=bucket,
+            priority=priority,
+        )
 
     async def create_case(
         self,

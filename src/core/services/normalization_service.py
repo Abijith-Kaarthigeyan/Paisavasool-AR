@@ -29,6 +29,20 @@ class NormalizationService:
             return clean.upper()
 
     @staticmethod
+    def normalize_payment_reference(reference: str | None) -> str:
+        """Normalizes a payment UTR / reference by trimming and uppercasing.
+
+        Args:
+            reference: The raw payment reference string.
+
+        Returns:
+            The normalized reference, or empty string if missing/blank.
+        """
+        if not reference:
+            return ""
+        return reference.strip().upper()
+
+    @staticmethod
     def normalize_customer_name(name: str) -> str:
         """Normalizes customer name by converting to uppercase, trimming, and stripping legal suffixes.
 

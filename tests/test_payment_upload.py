@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -21,8 +21,13 @@ from src.core.services.payment_upload_service import PaymentUploadService
 from src.core.services.pdf_extraction_service import PDFExtractionService
 from src.data.clients.postgres_client import get_async_db
 from src.data.models.postgres.audit_log import AuditLog
+from src.data.models.postgres.customer import Customer
+from src.data.models.postgres.invoice import Invoice
+from src.data.models.postgres.invoice_upload_batch import InvoiceUploadBatch
 from src.data.models.postgres.payment_upload import PaymentUpload
 from src.data.repositories.audit_repository import AuditRepository
+from src.data.repositories.payment_match_repository import PaymentMatchRepository
+from src.data.repositories.payment_repository import PaymentRepository
 from src.data.repositories.payment_upload_repository import PaymentUploadRepository
 
 # Configure database for local testing with NullPool to prevent event loop connection issues
@@ -463,6 +468,7 @@ async def test_api_get_status_and_metadata(mock_jwt_auth, db_session: AsyncSessi
             assert get_data["id"] == upload_id_str
             assert get_data["file_name"] == "api_test.pdf"
             assert get_data["status"] == "PROCESSING"
+            assert get_data.get("match_result") is None
 
             # Test GET /payment-upload/{id}/status
             status_resp = await client.get(
@@ -551,3 +557,128 @@ async def test_service_create_upload_email_success(db_session: AsyncSession):
         assert "PAYMENT_EMAIL_PROCESSED" in actions
         assert "PAYMENT_UPLOAD_CREATED" not in actions
         assert "PAYMENT_MATCHING_TRIGGERED" not in actions
+
+
+async def test_service_get_match_result_null_while_processing(db_session: AsyncSession):
+    """match_result is None until a payment record exists for the upload."""
+    upload_repo = PaymentUploadRepository(db_session)
+    audit = AuditService(AuditRepository(db_session))
+    trigger = PaymentMatchingTriggerService(
+        payment_upload_repository=upload_repo,
+        audit_service=audit,
+    )
+    service = PaymentUploadService(
+        payment_upload_repository=upload_repo,
+        matching_trigger_service=trigger,
+        audit_service=audit,
+        payment_repository=PaymentRepository(db_session),
+        payment_match_repository=PaymentMatchRepository(db_session),
+    )
+
+    upload = await upload_repo.create_payment_upload(
+        file_name="processing.pdf",
+        raw_text="pending match",
+        uploaded_by=uuid4(),
+    )
+    upload.status = "PROCESSING"
+    await upload_repo.update_payment_upload(upload)
+
+    assert await service.get_match_result(upload.id) is None
+
+
+async def test_api_get_upload_includes_match_result(
+    mock_jwt_auth, db_session: AsyncSession
+):
+    """GET /payment-upload/{id} returns invoice allocations after settlement."""
+    customer = Customer(
+        customer_code=f"CUST-MR-{uuid4().hex[:8]}",
+        customer_name="Match Result Corp",
+    )
+    db_session.add(customer)
+    await db_session.flush()
+
+    batch = InvoiceUploadBatch(
+        file_name="batch.zip",
+        total_files=1,
+        processed_files=1,
+        success_count=1,
+        failed_count=0,
+        status="COMPLETED",
+        uploaded_by=uuid4(),
+    )
+    db_session.add(batch)
+    await db_session.flush()
+
+    invoice_number = f"INV-MR-{uuid4().hex[:6].upper()}"
+    invoice = Invoice(
+        invoice_number=invoice_number,
+        customer_id=customer.id,
+        invoice_date=date.today() - timedelta(days=5),
+        due_date=date.today() + timedelta(days=25),
+        currency="INR",
+        subtotal_amount=5000.00,
+        tax_amount=0.0,
+        total_amount=5000.00,
+        outstanding_amount=0.0,
+        status="PAID",
+        batch_id=batch.id,
+    )
+    db_session.add(invoice)
+    await db_session.flush()
+
+    upload = PaymentUpload(
+        file_name="matched_receipt.pdf",
+        raw_text="Payment against invoice",
+        uploaded_by=uuid4(),
+        status="MATCHED",
+        processing_started_at=datetime.now(UTC),
+        processing_completed_at=datetime.now(UTC),
+    )
+    db_session.add(upload)
+    await db_session.flush()
+
+    payment_repo = PaymentRepository(db_session)
+    payment = await payment_repo.create_payment(
+        payment_upload_id=upload.id,
+        customer_name_original="Match Result Corp",
+        payment_amount=5000.00,
+        payment_date=date.today(),
+        payment_reference="UTR-MR-001",
+        customer_id=customer.id,
+        status="SETTLED",
+    )
+
+    match_repo = PaymentMatchRepository(db_session)
+    await match_repo.create_match(
+        payment_id=payment.id,
+        invoice_id=invoice.id,
+        matched_amount=5000.00,
+        confidence_score=100.0,
+        match_type="EXACT",
+    )
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        headers = {"Authorization": "Bearer dummy_token"}
+        response = await client.get(
+            f"/api/v1/payment-upload/{upload.id}", headers=headers
+        )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "MATCHED"
+    assert data["match_result"] is not None
+    match_result = data["match_result"]
+    assert match_result["payment_id"] == str(payment.id)
+    assert match_result["customer_name"] == "Match Result Corp"
+    assert match_result["payment_reference"] == "UTR-MR-001"
+    assert match_result["payment_amount"] == 5000.0
+    assert match_result["allocated_amount"] == 5000.0
+    assert match_result["credit_amount"] is None
+    assert len(match_result["allocations"]) == 1
+    allocation = match_result["allocations"][0]
+    assert allocation["invoice_id"] == str(invoice.id)
+    assert allocation["invoice_number"] == invoice_number
+    assert allocation["allocated_amount"] == 5000.0
+    assert allocation["match_type"] == "EXACT"

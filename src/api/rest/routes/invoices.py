@@ -27,6 +27,9 @@ async def list_invoices(
         None, description="Filter invoices by customer ID"
     ),
     status: str | None = Query(None, description="Filter invoices by status"),
+    search: str | None = Query(
+        None, description="Search by invoice number or customer name"
+    ),
     limit: int = Query(100, ge=1, le=1000, description="Limit of results returned"),
     offset: int = Query(0, ge=0, description="Offset for pagination"),
     current_user: TokenPayload = Depends(
@@ -40,6 +43,7 @@ async def list_invoices(
     invoices = await invoice_service.list_invoices(
         customer_id=customer_id,
         status=status,
+        search=search,
         limit=limit,
         offset=offset,
     )

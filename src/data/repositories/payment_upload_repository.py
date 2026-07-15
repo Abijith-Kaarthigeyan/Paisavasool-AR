@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import String, cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.data.models.postgres.payment_upload import PaymentUpload
@@ -68,25 +68,41 @@ class PaymentUploadRepository(SessionMixin):
         *,
         limit: int = 100,
         offset: int = 0,
+        status: str | None = None,
+        search: str | None = None,
+        uploaded_by: UUID | None = None,
     ) -> list[PaymentUpload]:
-        """Lists all payment upload records, ignoring soft-deleted ones.
+        """Lists payment upload records with optional filters."""
+        query = select(PaymentUpload).where(PaymentUpload.is_deleted.is_(False))
 
-        Args:
-            limit: Maximum number of records to return.
-            offset: The offset index to start retrieving records.
+        if status:
+            query = query.where(PaymentUpload.status == status)
+        if uploaded_by:
+            query = query.where(PaymentUpload.uploaded_by == uploaded_by)
+        if search and search.strip():
+            term = f"%{search.strip()}%"
+            query = query.where(
+                or_(
+                    PaymentUpload.file_name.ilike(term),
+                    cast(PaymentUpload.uploaded_by, String).ilike(term),
+                )
+            )
 
-        Returns:
-            A list of PaymentUpload entities.
-        """
         query = (
-            select(PaymentUpload)
-            .where(PaymentUpload.is_deleted.is_(False))
-            .order_by(PaymentUpload.created_at.desc())
-            .limit(limit)
-            .offset(offset)
+            query.order_by(PaymentUpload.created_at.desc()).limit(limit).offset(offset)
         )
         result = await self.db.execute(query)
         return list(result.scalars().all())
+
+    async def list_distinct_uploaders(self) -> list[str]:
+        """Returns distinct uploader IDs for filter dropdowns."""
+        result = await self.db.execute(
+            select(PaymentUpload.uploaded_by)
+            .where(PaymentUpload.is_deleted.is_(False))
+            .distinct()
+            .order_by(PaymentUpload.uploaded_by)
+        )
+        return [str(row[0]) for row in result.all() if row[0]]
 
     async def get_by_file_name(self, file_name: str) -> PaymentUpload | None:
         """Retrieves a payment upload record by its file name, ignoring soft-deleted records.

@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 
 from src.api.rest.dependencies import get_payment_upload_service
 from src.core.exceptions.business_exceptions import ValidationException
@@ -15,6 +15,10 @@ from src.schemas.payment_upload import (
 
 router = APIRouter(prefix="/payment-upload", tags=["Payment Ingestion Gateway"])
 
+_finance_roles = require_roles(
+    [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
+)
+
 
 @router.post(
     "",
@@ -23,11 +27,7 @@ router = APIRouter(prefix="/payment-upload", tags=["Payment Ingestion Gateway"])
 )
 async def upload_payment(
     file: UploadFile = File(...),
-    current_user: TokenPayload = Depends(
-        require_roles(
-            [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
-        )
-    ),
+    current_user: TokenPayload = Depends(_finance_roles),
     payment_upload_service: PaymentUploadService = Depends(get_payment_upload_service),
 ):
     """Ingests a payment receipt or confirmation PDF.
@@ -64,17 +64,49 @@ async def upload_payment(
 
 
 @router.get(
+    "/filter-options",
+    summary="Distinct filter values for payment upload list",
+)
+async def payment_upload_filter_options(
+    current_user: TokenPayload = Depends(_finance_roles),
+    payment_upload_service: PaymentUploadService = Depends(get_payment_upload_service),
+):
+    return await payment_upload_service.list_upload_filter_options()
+
+
+@router.get(
+    "",
+    response_model=list[PaymentUploadResponse],
+    summary="List all payment uploads",
+)
+async def list_payment_uploads(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    status: str | None = Query(None, description="Filter by ingestion status"),
+    search: str | None = Query(None, description="Search file name or uploader id"),
+    uploaded_by: UUID | None = Query(None, description="Filter by uploader user id"),
+    current_user: TokenPayload = Depends(_finance_roles),
+    payment_upload_service: PaymentUploadService = Depends(get_payment_upload_service),
+):
+    """Lists payment upload metadata records with optional server-side filters."""
+    uploads = await payment_upload_service.list_uploads(
+        limit=limit,
+        offset=offset,
+        status=status,
+        search=search,
+        uploaded_by=uploaded_by,
+    )
+    return [PaymentUploadResponse.model_validate(u) for u in uploads]
+
+
+@router.get(
     "/{id}",
     response_model=PaymentUploadResponse,
     summary="Retrieve payment upload metadata by ID",
 )
 async def get_payment_upload(
     id: UUID,
-    current_user: TokenPayload = Depends(
-        require_roles(
-            [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
-        )
-    ),
+    current_user: TokenPayload = Depends(_finance_roles),
     payment_upload_service: PaymentUploadService = Depends(get_payment_upload_service),
 ):
     """Queries the detailed metadata of a specific payment upload record.
@@ -91,38 +123,10 @@ async def get_payment_upload(
         PaymentUploadNotFoundException: If the record doesn't exist or is deleted.
     """
     payment_upload = await payment_upload_service.get_upload_by_id(id)
-
-    return PaymentUploadResponse.model_validate(payment_upload)
-
-
-@router.get(
-    "",
-    response_model=list[PaymentUploadResponse],
-    summary="List all payment uploads",
-)
-async def list_payment_uploads(
-    limit: int = 100,
-    offset: int = 0,
-    current_user: TokenPayload = Depends(
-        require_roles(
-            [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
-        )
-    ),
-    payment_upload_service: PaymentUploadService = Depends(get_payment_upload_service),
-):
-    """Lists recent payment upload metadata records.
-
-    Args:
-        limit: Max number of records to return.
-        offset: Record retrieval offset index.
-        current_user: The authenticated token payload.
-        payment_upload_service: Injected PaymentUploadService instance.
-
-    Returns:
-        A list of PaymentUploadResponse objects.
-    """
-    uploads = await payment_upload_service.list_uploads(limit=limit, offset=offset)
-    return [PaymentUploadResponse.model_validate(u) for u in uploads]
+    match_result = await payment_upload_service.get_match_result(id)
+    return PaymentUploadResponse.model_validate(payment_upload).model_copy(
+        update={"match_result": match_result}
+    )
 
 
 @router.get(
@@ -132,11 +136,7 @@ async def list_payment_uploads(
 )
 async def get_payment_upload_status(
     id: UUID,
-    current_user: TokenPayload = Depends(
-        require_roles(
-            [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
-        )
-    ),
+    current_user: TokenPayload = Depends(_finance_roles),
     payment_upload_service: PaymentUploadService = Depends(get_payment_upload_service),
 ):
     """Retrieves only the processing status and error message (if any) of a payment upload.

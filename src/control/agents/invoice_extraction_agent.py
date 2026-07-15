@@ -16,19 +16,33 @@ from src.core.exceptions.business_exceptions import (
     ValidationException,
 )
 from src.core.services.audit_service import AuditService
+from src.core.services.collection_activity_service import CollectionActivityService
+from src.core.services.collection_case_service import CollectionCaseService
 from src.core.services.customer_resolution_service import CustomerResolutionService
 from src.core.services.duplicate_detection_service import DuplicateDetectionService
+from src.core.services.gmail_send_service import GmailSendService
 from src.core.services.invoice_creation_service import InvoiceCreationService
 from src.core.services.invoice_item_service import InvoiceItemService
 from src.core.services.normalization_service import NormalizationService
 from src.core.services.pdf_extraction_service import PDFExtractionService
+from src.core.services.reminder_service import ReminderService
 from src.core.services.review_service import ReviewService
 from src.core.services.validation_service import ValidationService
+from src.data.repositories.aging_snapshot_repository import AgingSnapshotRepository
 from src.data.repositories.audit_repository import AuditRepository
 from src.data.repositories.batch_repository import BatchRepository
+from src.data.repositories.collection_activity_repository import (
+    CollectionActivityRepository,
+)
+from src.data.repositories.collection_case_repository import CollectionCaseRepository
 from src.data.repositories.customer_repository import CustomerRepository
 from src.data.repositories.invoice_repository import InvoiceRepository
+from src.data.repositories.reminder_history_repository import ReminderHistoryRepository
+from src.data.repositories.reminder_template_repository import (
+    ReminderTemplateRepository,
+)
 from src.data.repositories.review_repository import ReviewRepository
+from src.data.repositories.user_repository import UserRepository
 from src.observability.logging.logger import logger
 from src.schemas.invoice import ExtractedInvoiceSchema
 
@@ -552,19 +566,49 @@ async def customer_resolution_node(
     return {"customer_id": customer.id}
 
 
+def _build_invoice_creation_service(db) -> InvoiceCreationService:
+    """Wire invoice creation with immediate overdue collection-case bootstrap."""
+    audit_service = AuditService(AuditRepository(db))
+    activity_service = CollectionActivityService(CollectionActivityRepository(db))
+    case_repo = CollectionCaseRepository(db)
+    reminder_service = ReminderService(
+        case_repo=case_repo,
+        template_repo=ReminderTemplateRepository(db),
+        history_repo=ReminderHistoryRepository(db),
+        activity_service=activity_service,
+        audit_service=audit_service,
+        gmail_send_service=GmailSendService(),
+    )
+    case_service = CollectionCaseService(
+        case_repo=case_repo,
+        user_repo=UserRepository(db),
+        activity_service=activity_service,
+        reminder_service=reminder_service,
+        audit_service=audit_service,
+    )
+    return InvoiceCreationService(
+        invoice_repository=InvoiceRepository(db),
+        collection_case_service=case_service,
+        aging_snapshot_repository=AgingSnapshotRepository(db),
+    )
+
+
 async def invoice_creation_node(
     state: InvoiceUploadState, config: RunnableConfig
 ) -> dict[str, Any]:
-    """Creates the Invoice database record in PENDING state."""
+    """Creates the Invoice database record in PENDING state.
+
+    Also writes today's aging snapshot and creates a collection case immediately
+    when the invoice is already overdue. Scheduler jobs continue unchanged.
+    """
     if state.review_required or not state.customer_id or not state.extracted_invoice:
         return {}
 
     db = config["configurable"]["db"]
     user_id = config["configurable"]["user_id"]
-    invoice_repo = InvoiceRepository(db)
     audit_repo = AuditRepository(db)
 
-    invoice_service = InvoiceCreationService(invoice_repo)
+    invoice_service = _build_invoice_creation_service(db)
     audit_service = AuditService(audit_repo)
 
     ext = state.extracted_invoice

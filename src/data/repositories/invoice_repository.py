@@ -1,11 +1,12 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
 from src.core.services.invoice_status_resolver import InvoiceStatusResolver
+from src.data.models.postgres.customer import Customer
 from src.data.models.postgres.invoice import Invoice
 from src.data.models.postgres.invoice_item import InvoiceItem
 
@@ -85,6 +86,7 @@ class InvoiceRepository:
         *,
         customer_id: UUID | None = None,
         status: str | None = None,
+        search: str | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> list[Invoice]:
@@ -96,10 +98,39 @@ class InvoiceRepository:
         if customer_id:
             query = query.where(Invoice.customer_id == customer_id)
         if status:
-            query = query.where(Invoice.status == status)
+            if status == "PENDING":
+                query = query.where(
+                    or_(
+                        Invoice.status == "PENDING",
+                        and_(
+                            Invoice.status == "OVERDUE",
+                            Invoice.outstanding_amount >= Invoice.total_amount,
+                        ),
+                    )
+                )
+            elif status == "PARTIALLY_PAID":
+                query = query.where(
+                    or_(
+                        Invoice.status == "PARTIALLY_PAID",
+                        and_(
+                            Invoice.status == "OVERDUE",
+                            Invoice.outstanding_amount < Invoice.total_amount,
+                        ),
+                    )
+                )
+            else:
+                query = query.where(Invoice.status == status)
+        if search and search.strip():
+            term = f"%{search.strip()}%"
+            query = query.outerjoin(Invoice.customer).where(
+                or_(
+                    Invoice.invoice_number.ilike(term),
+                    Customer.customer_name.ilike(term),
+                )
+            )
         query = query.order_by(Invoice.created_at.desc()).limit(limit).offset(offset)
         result = await self.db.execute(query)
-        return list(result.scalars().all())
+        return list(result.scalars().unique().all())
 
     async def get_invoice_items(self, invoice_id: UUID) -> list[InvoiceItem]:
         result = await self.db.execute(

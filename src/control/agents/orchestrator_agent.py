@@ -294,7 +294,7 @@ class PaymentMatchingWorkflow:
             }
 
     async def normalization_node(self, state: PaymentMatchingState) -> dict:
-        """Normalizes names and invoice IDs."""
+        """Normalizes names, invoice IDs, and payment reference (UTR)."""
         logger.info("Executing Normalization Node")
         if state.payment_status == "FAILED":
             return {}
@@ -312,15 +312,19 @@ class PaymentMatchingWorkflow:
             amt = alloc.get("amount", 0.0)
             norm_inv = NormalizationService.normalize_invoice_number(inv_id)
             normalized_allocations.append({"invoice_id": norm_inv, "amount": amt})
+        normalized_reference = NormalizationService.normalize_payment_reference(
+            state.payment_reference
+        )
 
         return {
             "customer_name": normalized_customer,
             "invoice_ids": normalized_invoices,
             "allocations": normalized_allocations,
+            "payment_reference": normalized_reference or None,
         }
 
     async def validation_node(self, state: PaymentMatchingState) -> dict:
-        """Validates input payload fields."""
+        """Validates input payload fields and rejects duplicate UTRs."""
         logger.info("Executing Validation Node")
         if state.payment_status == "FAILED":
             return {}
@@ -335,7 +339,6 @@ class PaymentMatchingWorkflow:
         }
         try:
             ValidationService.validate_payment(payment_data)
-            return {}
         except ValidationException as e:
             logger.warning("Payment Validation failed: %s", str(e))
             # Set upload record status to FAILED in DB
@@ -350,6 +353,31 @@ class PaymentMatchingWorkflow:
                 "payment_status": "FAILED",
                 "error_message": str(e),
             }
+
+        # Duplicate UTR check (skip when no reference was extracted)
+        if state.payment_reference:
+            existing = await self.payment_creation_service.payment_repository.find_active_by_reference(
+                state.payment_reference
+            )
+            if existing:
+                error_message = (
+                    f"DUPLICATE_PAYMENT: UTR '{state.payment_reference}' "
+                    "already exists on previous payment"
+                )
+                logger.warning(error_message)
+                upload = await self.payment_upload_repository.get_by_id(
+                    state.payment_upload_id
+                )
+                if upload:
+                    upload.status = "FAILED"
+                    upload.error_message = error_message
+                    await self.payment_upload_repository.update_payment_upload(upload)
+                return {
+                    "payment_status": "FAILED",
+                    "error_message": error_message,
+                }
+
+        return {}
 
     async def payment_creation_node(self, state: PaymentMatchingState) -> dict:
         """Creates the initial Payment record."""

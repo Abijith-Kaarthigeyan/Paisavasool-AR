@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from src.api.rest.dependencies import get_payment_review_service, get_payment_service
 from src.core.exceptions.business_exceptions import ValidationException
@@ -16,6 +16,21 @@ from src.schemas.payment_review import (
 
 router = APIRouter(tags=["Payment Matching Human Reviews"])
 
+_finance_roles = require_roles(
+    [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
+)
+
+
+@router.get(
+    "/payment-reviews/filter-options",
+    summary="Distinct filter values for payment review list",
+)
+async def payment_review_filter_options(
+    current_user: TokenPayload = Depends(_finance_roles),
+    review_service: PaymentReviewService = Depends(get_payment_review_service),
+):
+    return await review_service.list_review_filter_options()
+
 
 @router.get(
     "/payment-reviews",
@@ -23,27 +38,28 @@ router = APIRouter(tags=["Payment Matching Human Reviews"])
     summary="List pending payment review queue items",
 )
 async def list_payment_reviews(
-    limit: int = 100,
-    offset: int = 0,
-    current_user: TokenPayload = Depends(
-        require_roles(
-            [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
-        )
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    status: str | None = Query(None, description="Filter by review status"),
+    reason: str | None = Query(None, description="Exact match on review reason"),
+    search: str | None = Query(
+        None, description="Search reason or suggested customer name/code"
     ),
+    confidence: str | None = Query(
+        None, description="Confidence band: high, medium, or low"
+    ),
+    current_user: TokenPayload = Depends(_finance_roles),
     review_service: PaymentReviewService = Depends(get_payment_review_service),
 ):
-    """Lists recent payment reviews currently pending manual action.
-
-    Args:
-        limit: Maximum number of items.
-        offset: Offset cursor.
-        current_user: Logged-in user context.
-        review_service: PaymentReviewService instance.
-
-    Returns:
-        List of PaymentReviewResponse objects.
-    """
-    reviews = await review_service.list_all_reviews(limit=limit, offset=offset)
+    """Lists payment reviews with optional server-side filters."""
+    reviews = await review_service.list_all_reviews(
+        limit=limit,
+        offset=offset,
+        status=status,
+        reason=reason,
+        search=search,
+        confidence=confidence,
+    )
     return [PaymentReviewResponse.model_validate(r) for r in reviews]
 
 

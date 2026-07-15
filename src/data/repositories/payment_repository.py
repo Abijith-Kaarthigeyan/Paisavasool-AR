@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.data.models.postgres.payment import Payment
@@ -32,6 +32,25 @@ class PaymentRepository:
             )
         )
         return result.scalar_one_or_none()
+
+    async def get_by_upload_id(self, payment_upload_id: UUID) -> Payment | None:
+        """Retrieves the payment record linked to a payment upload.
+
+        Args:
+            payment_upload_id: The UUID of the payment upload.
+
+        Returns:
+            The Payment object or None if not found or deleted.
+        """
+        result = await self.db.execute(
+            select(Payment)
+            .where(
+                Payment.payment_upload_id == payment_upload_id,
+                Payment.is_deleted.is_(False),
+            )
+            .order_by(Payment.created_at.desc())
+        )
+        return result.scalars().first()
 
     async def create_payment(
         self,
@@ -93,6 +112,32 @@ class PaymentRepository:
             .where(
                 Payment.payment_reference == reference,
                 Payment.is_deleted.is_(False),
+            )
+            .order_by(Payment.created_at.desc())
+        )
+        return result.scalars().first()
+
+    async def find_active_by_reference(self, reference: str) -> Payment | None:
+        """Finds a non-REJECTED payment with the same normalized UTR/reference.
+
+        Used for duplicate detection. Case and leading/trailing whitespace are
+        ignored. Soft-deleted and REJECTED payments are excluded so a previously
+        rejected upload can be re-ingested.
+
+        Args:
+            reference: Already-normalized payment reference (trim + uppercase).
+
+        Returns:
+            The most recent matching active Payment, or None.
+        """
+        if not reference:
+            return None
+        result = await self.db.execute(
+            select(Payment)
+            .where(
+                func.upper(func.trim(Payment.payment_reference)) == reference,
+                Payment.is_deleted.is_(False),
+                Payment.status != "REJECTED",
             )
             .order_by(Payment.created_at.desc())
         )

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -15,6 +15,31 @@ class PaymentUploadCreateResponse(BaseModel):
         from_attributes = True
 
 
+class MatchAllocationResponse(BaseModel):
+    """Single invoice allocation applied during payment matching/settlement."""
+
+    invoice_id: UUID
+    invoice_number: str
+    allocated_amount: float
+    match_type: str
+    confidence_score: float
+
+
+class PaymentMatchResultResponse(BaseModel):
+    """Payment header and invoice allocations linked to a payment upload."""
+
+    payment_id: UUID
+    customer_name: str
+    payment_reference: str | None = None
+    payment_amount: float
+    payment_date: date
+    currency: str
+    payment_status: str
+    allocated_amount: float
+    credit_amount: float | None = None
+    allocations: list[MatchAllocationResponse] = []
+
+
 class PaymentUploadResponse(BaseModel):
     """Pydantic schema representing the complete PaymentUpload entity metadata."""
 
@@ -29,6 +54,7 @@ class PaymentUploadResponse(BaseModel):
     raw_text: str | None = None
     created_at: datetime
     updated_at: datetime
+    match_result: PaymentMatchResultResponse | None = None
 
     class Config:
         from_attributes = True

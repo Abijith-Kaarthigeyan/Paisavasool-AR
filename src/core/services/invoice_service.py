@@ -17,6 +17,7 @@ class InvoiceService:
         *,
         customer_id: UUID | None = None,
         status: str | None = None,
+        search: str | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> list[Invoice]:
@@ -24,6 +25,7 @@ class InvoiceService:
         return await self.invoice_repository.list_invoices(
             customer_id=customer_id,
             status=status,
+            search=search,
             limit=limit,
             offset=offset,
         )

@@ -2,6 +2,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from src.data.models.postgres.payment_match import PaymentMatch
 
@@ -59,7 +60,9 @@ class PaymentMatchRepository:
             A list of PaymentMatch entities.
         """
         result = await self.db.execute(
-            select(PaymentMatch).where(
+            select(PaymentMatch)
+            .options(selectinload(PaymentMatch.invoice))
+            .where(
                 PaymentMatch.payment_id == payment_id,
                 PaymentMatch.is_deleted.is_(False),
             )

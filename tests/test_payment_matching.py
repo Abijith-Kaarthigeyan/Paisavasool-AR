@@ -738,6 +738,215 @@ async def test_workflow_extracts_and_stores_payment_reference(db_session: AsyncS
     assert payment_record.customer_name_original == "ACME"
 
 
+def _build_payment_matching_workflow(db_session: AsyncSession):
+    """Wire PaymentMatchingWorkflow dependencies for unit tests."""
+    from src.control.agents.orchestrator_agent import PaymentMatchingWorkflow
+    from src.core.services.auto_approval_service import AutoApprovalService
+    from src.core.services.candidate_search_service import CandidateSearchService
+    from src.core.services.matching_service import MatchingService
+    from src.core.services.payment_creation_service import PaymentCreationService
+    from src.core.services.review_service import PaymentReviewService
+    from src.data.repositories.customer_alias_repository import CustomerAliasRepository
+    from src.data.repositories.customer_repository import CustomerRepository
+
+    upload_repo = PaymentUploadRepository(db_session)
+    payment_repo = PaymentRepository(db_session)
+    payment_match_repo = PaymentMatchRepository(db_session)
+    customer_credit_repo = CustomerCreditRepository(db_session)
+    matching_decision_repo = MatchingDecisionRepository(db_session)
+    customer_repo = CustomerRepository(db_session)
+    customer_alias_repo = CustomerAliasRepository(db_session)
+    invoice_repo = InvoiceRepository(db_session)
+    payment_review_repo = PaymentReviewQueueRepository(db_session)
+    audit_repo = AuditRepository(db_session)
+
+    payment_creation_service = PaymentCreationService(payment_repo)
+    matching_service = MatchingService(invoice_repo, customer_repo, customer_alias_repo)
+    candidate_search_service = CandidateSearchService(invoice_repo, customer_repo)
+    fuzzy_matching_service = FuzzyMatchingService()
+    confidence_service = ConfidenceService()
+    auto_approval_service = AutoApprovalService(matching_decision_repo)
+    invoice_domain_service = InvoiceDomainService(invoice_repo)
+    audit_service = AuditService(audit_repo)
+    settlement_service = SettlementService(
+        payment_repository=payment_repo,
+        invoice_repository=invoice_repo,
+        payment_match_repository=payment_match_repo,
+        customer_credit_repository=customer_credit_repo,
+        matching_decision_repository=matching_decision_repo,
+        invoice_domain_service=invoice_domain_service,
+        audit_service=audit_service,
+    )
+    review_service = PaymentReviewService(
+        payment_review_repository=payment_review_repo,
+        payment_repository=payment_repo,
+        payment_upload_repository=upload_repo,
+        settlement_service=settlement_service,
+        audit_service=audit_service,
+    )
+    workflow = PaymentMatchingWorkflow(
+        payment_upload_repository=upload_repo,
+        payment_creation_service=payment_creation_service,
+        matching_service=matching_service,
+        candidate_search_service=candidate_search_service,
+        fuzzy_matching_service=fuzzy_matching_service,
+        confidence_service=confidence_service,
+        auto_approval_service=auto_approval_service,
+        review_service=review_service,
+        settlement_service=settlement_service,
+    )
+    return workflow, upload_repo, payment_repo
+
+
+@pytest.mark.asyncio
+async def test_workflow_rejects_duplicate_utr(db_session: AsyncSession):
+    """Same UTR on a second upload must fail as DUPLICATE_PAYMENT without creating a payment."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy import func, select
+
+    from src.control.agents.orchestrator_agent import (
+        ExtractionOutput,
+        PaymentMatchingState,
+    )
+    from src.data.models.postgres.payment import Payment
+
+    workflow, upload_repo, payment_repo = _build_payment_matching_workflow(db_session)
+
+    existing_upload = await upload_repo.create_payment_upload(
+        file_name="first_payment.pdf",
+        raw_text="First payment UTR ABC123",
+        uploaded_by=uuid4(),
+    )
+    existing_payment = await payment_repo.create_payment(
+        payment_upload_id=existing_upload.id,
+        customer_name_original="ACME",
+        payment_amount=1000.00,
+        payment_date=date.today(),
+        payment_reference="ABC123",
+        status="PROCESSING",
+    )
+    await db_session.flush()
+
+    duplicate_upload = await upload_repo.create_payment_upload(
+        file_name="duplicate_payment.pdf",
+        raw_text="Duplicate payment UTR ABC123",
+        uploaded_by=uuid4(),
+    )
+    duplicate_upload.status = "PROCESSING"
+    await db_session.flush()
+
+    workflow._invoke_extraction_llm = AsyncMock(
+        return_value=ExtractionOutput(
+            case_type="NO_INVOICE",
+            customer_name="ACME",
+            payment_amount=1000.00,
+            payment_reference="ABC123",
+            invoice_ids=[],
+            allocation_provided=False,
+            allocations=[],
+        )
+    )
+
+    final_state_dict = await workflow.graph.ainvoke(
+        PaymentMatchingState(
+            payment_upload_id=duplicate_upload.id,
+            raw_text=duplicate_upload.raw_text,
+        ).model_dump()
+    )
+    final_state = PaymentMatchingState(**final_state_dict)
+
+    assert final_state.payment_status == "FAILED"
+    assert final_state.payment_id is None
+    assert final_state.error_message is not None
+    assert "DUPLICATE_PAYMENT" in final_state.error_message
+    assert "previous payment" in final_state.error_message
+    assert str(existing_payment.id) not in final_state.error_message
+
+    refreshed_upload = await upload_repo.get_by_id(duplicate_upload.id)
+    assert refreshed_upload is not None
+    assert refreshed_upload.status == "FAILED"
+    assert refreshed_upload.error_message is not None
+    assert "DUPLICATE_PAYMENT" in refreshed_upload.error_message
+
+    payment_count = await db_session.scalar(
+        select(func.count())
+        .select_from(Payment)
+        .where(
+            Payment.payment_upload_id == duplicate_upload.id,
+            Payment.is_deleted.is_(False),
+        )
+    )
+    assert payment_count == 0
+
+
+@pytest.mark.asyncio
+async def test_workflow_rejects_duplicate_utr_case_insensitive(db_session: AsyncSession):
+    """UTR duplicate check is case- and whitespace-insensitive."""
+    from unittest.mock import AsyncMock
+
+    from src.control.agents.orchestrator_agent import (
+        ExtractionOutput,
+        PaymentMatchingState,
+    )
+
+    workflow, upload_repo, payment_repo = _build_payment_matching_workflow(db_session)
+
+    existing_upload = await upload_repo.create_payment_upload(
+        file_name="first_utr.pdf",
+        raw_text="Payment with UTR",
+        uploaded_by=uuid4(),
+    )
+    await payment_repo.create_payment(
+        payment_upload_id=existing_upload.id,
+        customer_name_original="ACME",
+        payment_amount=500.00,
+        payment_date=date.today(),
+        payment_reference="ABC123",
+        status="SETTLED",
+    )
+    await db_session.flush()
+
+    duplicate_upload = await upload_repo.create_payment_upload(
+        file_name="dup_utr_case.pdf",
+        raw_text="Payment with lowercase UTR",
+        uploaded_by=uuid4(),
+    )
+    duplicate_upload.status = "PROCESSING"
+    await db_session.flush()
+
+    workflow._invoke_extraction_llm = AsyncMock(
+        return_value=ExtractionOutput(
+            case_type="NO_INVOICE",
+            customer_name="ACME",
+            payment_amount=500.00,
+            payment_reference=" abc123 ",
+            invoice_ids=[],
+            allocation_provided=False,
+            allocations=[],
+        )
+    )
+
+    final_state_dict = await workflow.graph.ainvoke(
+        PaymentMatchingState(
+            payment_upload_id=duplicate_upload.id,
+            raw_text=duplicate_upload.raw_text,
+        ).model_dump()
+    )
+    final_state = PaymentMatchingState(**final_state_dict)
+
+    assert final_state.payment_status == "FAILED"
+    assert final_state.payment_id is None
+    assert final_state.error_message is not None
+    assert "DUPLICATE_PAYMENT" in final_state.error_message
+    assert final_state.payment_reference == "ABC123"
+
+    refreshed_upload = await upload_repo.get_by_id(duplicate_upload.id)
+    assert refreshed_upload is not None
+    assert refreshed_upload.status == "FAILED"
+    assert "DUPLICATE_PAYMENT" in (refreshed_upload.error_message or "")
+
+
 @pytest.mark.asyncio
 async def test_dispute_resolution_restores_invoice_status(
     db_session: AsyncSession, seed_data

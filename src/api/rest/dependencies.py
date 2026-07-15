@@ -70,8 +70,13 @@ def get_batch_service(
 
 def get_invoice_creation_service(
     db: AsyncSession = Depends(get_async_db),
+    case_service: CollectionCaseService = Depends(get_collection_case_service),
 ) -> InvoiceCreationService:
-    return InvoiceCreationService(invoice_repository=InvoiceRepository(db=db))
+    return InvoiceCreationService(
+        invoice_repository=InvoiceRepository(db=db),
+        collection_case_service=case_service,
+        aging_snapshot_repository=AgingSnapshotRepository(db=db),
+    )
 
 
 def get_invoice_domain_service(
@@ -135,6 +140,8 @@ def get_payment_upload_service(
         payment_upload_repository=payment_upload_repo,
         matching_trigger_service=trigger_service,
         audit_service=audit_service,
+        payment_repository=PaymentRepository(db=db),
+        payment_match_repository=PaymentMatchRepository(db=db),
     )
 
 

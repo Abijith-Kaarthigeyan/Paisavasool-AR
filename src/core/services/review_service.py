@@ -118,11 +118,23 @@ class PaymentReviewService:
         return await self.payment_review_repository.list_pending()
 
     async def list_all_reviews(
-        self, limit: int = 100, offset: int = 0
+        self,
+        limit: int = 100,
+        offset: int = 0,
+        *,
+        status: str | None = None,
+        reason: str | None = None,
+        search: str | None = None,
+        confidence: str | None = None,
     ) -> list[PaymentReviewQueue]:
         """Lists all payment review items with top 5 customer match suggestions."""
         reviews = await self.payment_review_repository.list_all(
-            limit=limit, offset=offset
+            limit=limit,
+            offset=offset,
+            status=status,
+            reason=reason,
+            search=search,
+            confidence=confidence,
         )
         if self.customer_repository:
             # Query all active customers to rank using fuzzy logic
@@ -186,6 +198,11 @@ class PaymentReviewService:
             for r in reviews:
                 r.suggested_candidates = []
         return reviews
+
+    async def list_review_filter_options(self) -> dict[str, list[str]]:
+        """Returns distinct values used by payment review list filters."""
+        reasons = await self.payment_review_repository.list_distinct_reasons()
+        return {"reasons": reasons}
 
     async def approve_payment_review(
         self,
