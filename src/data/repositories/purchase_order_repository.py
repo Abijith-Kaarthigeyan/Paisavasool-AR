@@ -1,0 +1,161 @@
+from uuid import UUID
+
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from src.data.models.postgres.customer import Customer
+from src.data.models.postgres.purchase_order import PurchaseOrder
+from src.data.models.postgres.purchase_order_item import PurchaseOrderItem
+
+
+class PurchaseOrderRepository:
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def get_by_id(self, po_id: UUID) -> PurchaseOrder | None:
+        result = await self.db.execute(
+            select(PurchaseOrder)
+            .options(selectinload(PurchaseOrder.customer))
+            .where(PurchaseOrder.id == po_id, PurchaseOrder.is_deleted.is_(False))
+        )
+        return result.scalar_one_or_none()
+
+    async def find_by_customer_and_po_number(
+        self,
+        customer_id: UUID,
+        po_number: str,
+        *,
+        include_deleted: bool = False,
+    ) -> list[PurchaseOrder]:
+        """Return all POs matching customer_id + po_number.
+
+        Normally at most one active row exists due to the partial unique index.
+        Callers should treat len > 1 as ambiguous and avoid silent linking.
+        """
+        query = select(PurchaseOrder).where(
+            PurchaseOrder.customer_id == customer_id,
+            PurchaseOrder.po_number == po_number,
+        )
+        if not include_deleted:
+            query = query.where(PurchaseOrder.is_deleted.is_(False))
+        result = await self.db.execute(query)
+        return list(result.scalars().all())
+
+    async def find_by_po_number(
+        self,
+        po_number: str,
+        *,
+        include_deleted: bool = False,
+    ) -> list[PurchaseOrder]:
+        """Return active POs matching po_number across all customers."""
+        query = select(PurchaseOrder).where(PurchaseOrder.po_number == po_number)
+        if not include_deleted:
+            query = query.where(PurchaseOrder.is_deleted.is_(False))
+        result = await self.db.execute(query)
+        return list(result.scalars().all())
+
+    async def create_purchase_order(
+        self,
+        *,
+        po_number: str,
+        customer_id: UUID,
+        po_date,
+        currency: str,
+        subtotal_amount: float,
+        tax_amount: float,
+        total_amount: float,
+        batch_id: UUID | None = None,
+        status: str = "OPEN",
+    ) -> PurchaseOrder:
+        purchase_order = PurchaseOrder(
+            po_number=po_number,
+            customer_id=customer_id,
+            po_date=po_date,
+            currency=currency,
+            subtotal_amount=subtotal_amount,
+            tax_amount=tax_amount,
+            total_amount=total_amount,
+            status=status,
+            batch_id=batch_id,
+        )
+        self.db.add(purchase_order)
+        await self.db.flush()
+        return purchase_order
+
+    async def create_item(
+        self,
+        *,
+        po_id: UUID,
+        description: str,
+        quantity: float,
+        unit_price: float,
+        amount: float,
+    ) -> PurchaseOrderItem:
+        item = PurchaseOrderItem(
+            po_id=po_id,
+            description=description,
+            quantity=quantity,
+            unit_price=unit_price,
+            amount=amount,
+        )
+        self.db.add(item)
+        await self.db.flush()
+        return item
+
+    async def list_purchase_orders(
+        self,
+        *,
+        customer_id: UUID | None = None,
+        status: str | None = None,
+        search: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[PurchaseOrder]:
+        query = (
+            select(PurchaseOrder)
+            .options(selectinload(PurchaseOrder.customer))
+            .where(PurchaseOrder.is_deleted.is_(False))
+        )
+        if customer_id:
+            query = query.where(PurchaseOrder.customer_id == customer_id)
+        if status:
+            query = query.where(PurchaseOrder.status == status)
+        if search and search.strip():
+            term = f"%{search.strip()}%"
+            query = query.outerjoin(PurchaseOrder.customer).where(
+                or_(
+                    PurchaseOrder.po_number.ilike(term),
+                    Customer.customer_name.ilike(term),
+                )
+            )
+        query = (
+            query.order_by(PurchaseOrder.created_at.desc()).limit(limit).offset(offset)
+        )
+        result = await self.db.execute(query)
+        return list(result.scalars().unique().all())
+
+    async def get_items(self, po_id: UUID) -> list[PurchaseOrderItem]:
+        result = await self.db.execute(
+            select(PurchaseOrderItem).where(
+                PurchaseOrderItem.po_id == po_id,
+                PurchaseOrderItem.is_deleted.is_(False),
+            )
+        )
+        return list(result.scalars().all())
+
+    async def update_status(self, purchase_order: PurchaseOrder, status: str) -> PurchaseOrder:
+        purchase_order.status = status
+        await self.db.flush()
+        return purchase_order
+
+    async def count_linked_invoices(self, po_id: UUID) -> int:
+        from src.data.models.postgres.invoice import Invoice
+
+        result = await self.db.execute(
+            select(Invoice.id).where(
+                Invoice.po_id == po_id,
+                Invoice.is_deleted.is_(False),
+            )
+        )
+        return len(result.scalars().all())

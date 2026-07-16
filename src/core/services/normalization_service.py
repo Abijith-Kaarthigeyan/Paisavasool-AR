@@ -82,3 +82,14 @@ class NormalizationService:
             name_upper = cleaned
 
         return name_upper
+
+    @staticmethod
+    def normalize_po_number(po_number: str | None) -> str | None:
+        """Normalizes a purchase order number by trimming and uppercasing.
+
+        Returns None when the value is missing or blank after normalization.
+        """
+        if not po_number:
+            return None
+        normalized = po_number.strip().upper()
+        return normalized or None

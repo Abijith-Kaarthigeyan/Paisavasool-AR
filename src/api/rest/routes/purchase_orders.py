@@ -1,0 +1,119 @@
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query
+
+from src.api.rest.dependencies import get_po_link_service, get_purchase_order_service
+from src.core.security.dependencies import require_roles
+from src.core.services.po_link_service import PoLinkService
+from src.core.services.purchase_order_service import PurchaseOrderService
+from src.schemas.auth import RoleName, TokenPayload
+from src.api.rest.routes.invoices import _invoice_list_response
+from src.schemas.invoice import InvoiceListResponse
+from src.schemas.purchase_order import (
+    LinkInvoiceRequest,
+    LinkInvoiceResponse,
+    PurchaseOrderItemResponse,
+    PurchaseOrderListResponse,
+    PurchaseOrderResponse,
+)
+
+router = APIRouter(prefix="/purchase-orders", tags=["Purchase Order Management"])
+
+
+@router.get("", response_model=PurchaseOrderListResponse)
+async def list_purchase_orders(
+    customer_id: UUID | None = Query(
+        None, description="Filter purchase orders by customer ID"
+    ),
+    status: str | None = Query(None, description="Filter purchase orders by status"),
+    search: str | None = Query(
+        None, description="Search by PO number or customer name"
+    ),
+    limit: int = Query(100, ge=1, le=1000, description="Limit of results returned"),
+    offset: int = Query(0, ge=0, description="Offset for pagination"),
+    current_user: TokenPayload = Depends(
+        require_roles(
+            [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
+        )
+    ),
+    purchase_order_service: PurchaseOrderService = Depends(get_purchase_order_service),
+):
+    """Retrieves a paginated list of purchase orders with optional filters."""
+    purchase_orders = await purchase_order_service.list_purchase_orders(
+        customer_id=customer_id,
+        status=status,
+        search=search,
+        limit=limit,
+        offset=offset,
+    )
+    return PurchaseOrderListResponse(
+        purchase_orders=[
+            PurchaseOrderResponse.model_validate(po) for po in purchase_orders
+        ]
+    )
+
+
+@router.get("/{id}", response_model=PurchaseOrderResponse)
+async def get_purchase_order(
+    id: UUID,
+    current_user: TokenPayload = Depends(
+        require_roles(
+            [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
+        )
+    ),
+    purchase_order_service: PurchaseOrderService = Depends(get_purchase_order_service),
+):
+    """Fetches details of a specific purchase order by its ID."""
+    purchase_order = await purchase_order_service.get_purchase_order(id)
+    return PurchaseOrderResponse.model_validate(purchase_order)
+
+
+@router.get("/{id}/items", response_model=list[PurchaseOrderItemResponse])
+async def get_purchase_order_items(
+    id: UUID,
+    current_user: TokenPayload = Depends(
+        require_roles(
+            [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
+        )
+    ),
+    purchase_order_service: PurchaseOrderService = Depends(get_purchase_order_service),
+):
+    """Fetches all line items associated with a specific purchase order."""
+    items = await purchase_order_service.get_purchase_order_items(id)
+    return [PurchaseOrderItemResponse.model_validate(item) for item in items]
+
+
+@router.get("/{id}/invoices", response_model=InvoiceListResponse)
+async def get_purchase_order_invoices(
+    id: UUID,
+    current_user: TokenPayload = Depends(
+        require_roles(
+            [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
+        )
+    ),
+    purchase_order_service: PurchaseOrderService = Depends(get_purchase_order_service),
+):
+    """Lists invoices linked to a specific purchase order."""
+    invoices = await purchase_order_service.get_linked_invoices(id)
+    return InvoiceListResponse(
+        invoices=[_invoice_list_response(inv) for inv in invoices]
+    )
+
+
+@router.post("/{id}/link-invoice", response_model=LinkInvoiceResponse)
+async def link_invoice_to_purchase_order(
+    id: UUID,
+    payload: LinkInvoiceRequest,
+    current_user: TokenPayload = Depends(
+        require_roles(
+            [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
+        )
+    ),
+    po_link_service: PoLinkService = Depends(get_po_link_service),
+):
+    """Manually links an invoice to a purchase order with customer/PO guardrails."""
+    result = await po_link_service.manual_link_invoice(
+        po_id=id,
+        invoice_id=payload.invoice_id,
+    )
+    return LinkInvoiceResponse(**result)

@@ -24,11 +24,14 @@ from src.core.services.invoice_amendment_service import InvoiceAmendmentService
 from src.core.services.invoice_creation_service import InvoiceCreationService
 from src.core.services.invoice_domain_service import InvoiceDomainService
 from src.core.services.invoice_service import InvoiceService
+from src.core.services.po_batch_service import PoBatchService
 from src.core.services.payment_matching_trigger_service import (
     PaymentMatchingTriggerService,
 )
 from src.core.services.payment_service import PaymentService
 from src.core.services.payment_upload_service import PaymentUploadService
+from src.core.services.po_link_service import PoLinkService
+from src.core.services.purchase_order_service import PurchaseOrderService
 from src.core.services.review_service import PaymentReviewService, ReviewService
 from src.core.services.routing_service import RoutingService
 from src.core.services.settlement_service import SettlementService
@@ -52,6 +55,10 @@ from src.data.repositories.payment_review_queue_repository import (
     PaymentReviewQueueRepository,
 )
 from src.data.repositories.payment_upload_repository import PaymentUploadRepository
+from src.data.repositories.purchase_order_batch_repository import (
+    PurchaseOrderBatchRepository,
+)
+from src.data.repositories.purchase_order_repository import PurchaseOrderRepository
 from src.data.repositories.review_repository import ReviewRepository
 from src.handlers.http_clients.dispute_service.dispute_service_client import (
     DisputeServiceClient,
@@ -68,14 +75,35 @@ def get_batch_service(
     )
 
 
+def get_po_batch_service(
+    db: AsyncSession = Depends(get_async_db),
+    audit_service: AuditService = Depends(get_audit_service),
+) -> PoBatchService:
+    return PoBatchService(
+        batch_repository=PurchaseOrderBatchRepository(db=db),
+        audit_service=audit_service,
+    )
+
+
+def get_po_link_service(
+    db: AsyncSession = Depends(get_async_db),
+) -> PoLinkService:
+    return PoLinkService(
+        purchase_order_repository=PurchaseOrderRepository(db=db),
+        invoice_repository=InvoiceRepository(db=db),
+    )
+
+
 def get_invoice_creation_service(
     db: AsyncSession = Depends(get_async_db),
     case_service: CollectionCaseService = Depends(get_collection_case_service),
+    po_link_service: PoLinkService = Depends(get_po_link_service),
 ) -> InvoiceCreationService:
     return InvoiceCreationService(
         invoice_repository=InvoiceRepository(db=db),
         collection_case_service=case_service,
         aging_snapshot_repository=AgingSnapshotRepository(db=db),
+        po_link_service=po_link_service,
     )
 
 
@@ -148,11 +176,13 @@ def get_payment_upload_service(
 def get_document_upload_service(
     db: AsyncSession = Depends(get_async_db),
     batch_service: BatchService = Depends(get_batch_service),
+    po_batch_service: PoBatchService = Depends(get_po_batch_service),
     payment_upload_service: PaymentUploadService = Depends(get_payment_upload_service),
 ) -> DocumentUploadService:
     return DocumentUploadService(
         document_upload_repository=DocumentUploadRepository(db=db),
         batch_service=batch_service,
+        po_batch_service=po_batch_service,
         payment_upload_service=payment_upload_service,
     )
 
@@ -204,7 +234,19 @@ def get_payment_review_service(
 
 
 def get_invoice_service(db: AsyncSession = Depends(get_async_db)) -> InvoiceService:
-    return InvoiceService(invoice_repository=InvoiceRepository(db=db))
+    return InvoiceService(
+        invoice_repository=InvoiceRepository(db=db),
+        purchase_order_repository=PurchaseOrderRepository(db=db),
+    )
+
+
+def get_purchase_order_service(
+    db: AsyncSession = Depends(get_async_db),
+) -> PurchaseOrderService:
+    return PurchaseOrderService(
+        purchase_order_repository=PurchaseOrderRepository(db=db),
+        invoice_repository=InvoiceRepository(db=db),
+    )
 
 
 def get_invoice_amendment_service(

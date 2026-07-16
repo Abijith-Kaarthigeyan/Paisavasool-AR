@@ -43,6 +43,8 @@ class InvoiceRepository:
         tax_amount: float,
         total_amount: float,
         batch_id: UUID,
+        po_number: str | None = None,
+        po_id: UUID | None = None,
     ) -> Invoice:
         invoice = Invoice(
             invoice_number=invoice_number,
@@ -56,10 +58,39 @@ class InvoiceRepository:
             outstanding_amount=total_amount,
             status="PENDING",
             batch_id=batch_id,
+            po_number=po_number,
+            po_id=po_id,
         )
         self.db.add(invoice)
         await self.db.flush()
         return invoice
+
+    async def find_unlinked_by_customer_and_po_number(
+        self,
+        customer_id: UUID,
+        po_number: str,
+    ) -> list[Invoice]:
+        """Return invoices with matching customer + po_number and no po_id set."""
+        result = await self.db.execute(
+            select(Invoice).where(
+                Invoice.customer_id == customer_id,
+                Invoice.po_number == po_number,
+                Invoice.po_id.is_(None),
+                Invoice.is_deleted.is_(False),
+            )
+        )
+        return list(result.scalars().all())
+
+    async def find_unlinked_by_po_number(self, po_number: str) -> list[Invoice]:
+        """Return unlinked invoices matching po_number across all customers."""
+        result = await self.db.execute(
+            select(Invoice).where(
+                Invoice.po_number == po_number,
+                Invoice.po_id.is_(None),
+                Invoice.is_deleted.is_(False),
+            )
+        )
+        return list(result.scalars().all())
 
     async def create_invoice_item(
         self,
@@ -130,6 +161,15 @@ class InvoiceRepository:
             )
         query = query.order_by(Invoice.created_at.desc()).limit(limit).offset(offset)
         result = await self.db.execute(query)
+        return list(result.scalars().unique().all())
+
+    async def list_by_po_id(self, po_id: UUID) -> list[Invoice]:
+        result = await self.db.execute(
+            select(Invoice)
+            .options(joinedload(Invoice.customer))
+            .where(Invoice.po_id == po_id, Invoice.is_deleted.is_(False))
+            .order_by(Invoice.created_at.desc())
+        )
         return list(result.scalars().unique().all())
 
     async def get_invoice_items(self, invoice_id: UUID) -> list[InvoiceItem]:

@@ -3,6 +3,7 @@ from uuid import UUID
 
 from src.core.services.aging_calculation_service import AgingCalculationService
 from src.core.services.collection_case_service import CollectionCaseService
+from src.core.services.po_link_service import PoLinkService
 from src.data.models.postgres.invoice import Invoice
 from src.data.repositories.aging_snapshot_repository import AgingSnapshotRepository
 from src.data.repositories.invoice_repository import InvoiceRepository
@@ -15,10 +16,12 @@ class InvoiceCreationService:
         invoice_repository: InvoiceRepository,
         collection_case_service: CollectionCaseService | None = None,
         aging_snapshot_repository: AgingSnapshotRepository | None = None,
+        po_link_service: PoLinkService | None = None,
     ):
         self.invoice_repository = invoice_repository
         self.collection_case_service = collection_case_service
         self.aging_snapshot_repository = aging_snapshot_repository
+        self.po_link_service = po_link_service
 
     async def create_invoice(
         self,
@@ -32,11 +35,14 @@ class InvoiceCreationService:
         tax_amount: float,
         total_amount: float,
         batch_id: UUID,
+        po_number: str | None = None,
         today: date | None = None,
     ) -> Invoice:
         """Creates an invoice in the system.
 
         Initial status is PENDING and outstanding_amount is set to total_amount.
+        When a po_number is provided, attempts to link to an existing purchase order
+        via PoLinkService (no silent link on ambiguous matches).
         When collection services are wired, also writes today's aging snapshot and
         creates a collection case immediately if the invoice is already overdue.
         The daily aging scheduler remains unchanged as an idempotent backfill.
@@ -52,7 +58,11 @@ class InvoiceCreationService:
             tax_amount=tax_amount,
             total_amount=total_amount,
             batch_id=batch_id,
+            po_number=po_number,
         )
+
+        if self.po_link_service is not None:
+            invoice = await self.po_link_service.try_link_invoice(invoice)
 
         await self._sync_collections_on_create(invoice, today=today)
         return invoice

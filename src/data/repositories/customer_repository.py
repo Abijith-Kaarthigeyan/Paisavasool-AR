@@ -65,6 +65,49 @@ class CustomerRepository:
         )
         return result.scalars().first()
 
+    async def find_compatible_by_name(self, customer_name: str) -> Customer | None:
+        """Find a customer whose name tokens are a subset/superset of the query.
+
+        Example: "GOOGLE" matches "GOOGLE INDIA" and vice versa.
+        Requires at least one shared token of length >= 3 to avoid weak matches.
+        Prefers the more specific (longer) name when multiple candidates exist.
+        """
+        query_tokens = {
+            token for token in customer_name.strip().upper().split() if token
+        }
+        if not query_tokens:
+            return None
+
+        result = await self.db.execute(
+            select(Customer).where(Customer.is_deleted.is_(False))
+        )
+        candidates: list[Customer] = []
+        for customer in result.scalars().all():
+            customer_tokens = {
+                token
+                for token in (customer.customer_name or "").upper().split()
+                if token
+            }
+            if not customer_tokens:
+                continue
+            if not (
+                query_tokens <= customer_tokens or customer_tokens <= query_tokens
+            ):
+                continue
+            shared = query_tokens & customer_tokens
+            if not any(len(token) >= 3 for token in shared):
+                continue
+            candidates.append(customer)
+
+        if not candidates:
+            return None
+
+        candidates.sort(
+            key=lambda c: (len(c.customer_name or ""), c.customer_name or ""),
+            reverse=True,
+        )
+        return candidates[0]
+
     async def create_customer(
         self,
         *,

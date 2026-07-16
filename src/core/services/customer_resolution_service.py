@@ -52,6 +52,17 @@ class CustomerResolutionService:
                     "Updated blank contact fields for customer: %s", cust.customer_name
                 )
 
+        async def prefer_more_specific_name(cust: Customer) -> None:
+            existing = (cust.customer_name or "").strip()
+            if len(normalized_name) > len(existing):
+                cust.customer_name = normalized_name
+                await self.customer_repository.update_customer(cust)
+                logger.info(
+                    "Updated customer name from %s to more specific %s",
+                    existing,
+                    normalized_name,
+                )
+
         # 1. Search customer by normalized name
         customer = await self.customer_repository.get_by_name(normalized_name)
         if customer:
@@ -70,7 +81,27 @@ class CustomerResolutionService:
             await update_blank_fields(customer)
             return customer, False
 
-        # 3. If not found, create customer and alias
+        # 3. Compatible name match (e.g. GOOGLE ↔ GOOGLE INDIA)
+        customer = await self.customer_repository.find_compatible_by_name(
+            normalized_name
+        )
+        if customer:
+            logger.info(
+                "Customer found by compatible name: query=%s matched=%s (ID: %s)",
+                normalized_name,
+                customer.customer_name,
+                customer.id,
+            )
+            await prefer_more_specific_name(customer)
+            await update_blank_fields(customer)
+            existing_alias = await self.customer_repository.get_by_alias(normalized_name)
+            if not existing_alias:
+                await self.customer_repository.create_customer_alias(
+                    customer_id=customer.id, alias_name=normalized_name
+                )
+            return customer, False
+
+        # 4. If not found, create customer and alias
         logger.info(
             "Customer not found. Creating new customer and alias for: %s",
             normalized_name,

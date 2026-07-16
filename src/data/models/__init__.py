@@ -22,6 +22,12 @@ from src.data.models.postgres.payment_match import PaymentMatch
 from src.data.models.postgres.payment_promise import PaymentPromise
 from src.data.models.postgres.payment_review_queue import PaymentReviewQueue
 from src.data.models.postgres.payment_upload import PaymentUpload
+from src.data.models.postgres.purchase_order import PurchaseOrder
+from src.data.models.postgres.purchase_order_item import PurchaseOrderItem
+from src.data.models.postgres.purchase_order_upload_batch import (
+    PurchaseOrderUploadBatch,
+)
+from src.data.models.postgres.purchase_order_upload_file import PurchaseOrderUploadFile
 from src.data.models.postgres.reminder_history import ReminderHistory
 from src.data.models.postgres.reminder_template import ReminderTemplate
 from src.data.models.postgres.review_queue import ReviewQueue
@@ -44,6 +50,10 @@ __all__ = [
     "PaymentReviewQueue",
     "MatchingDecision",
     "PaymentUpload",
+    "PurchaseOrder",
+    "PurchaseOrderItem",
+    "PurchaseOrderUploadBatch",
+    "PurchaseOrderUploadFile",
     "RoleMapping",
     "UserMapping",
     "CollectionCase",

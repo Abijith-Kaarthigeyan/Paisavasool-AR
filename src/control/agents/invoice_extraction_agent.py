@@ -24,6 +24,7 @@ from src.core.services.gmail_send_service import GmailSendService
 from src.core.services.invoice_creation_service import InvoiceCreationService
 from src.core.services.invoice_item_service import InvoiceItemService
 from src.core.services.normalization_service import NormalizationService
+from src.core.services.po_link_service import PoLinkService
 from src.core.services.pdf_extraction_service import PDFExtractionService
 from src.core.services.reminder_service import ReminderService
 from src.core.services.review_service import ReviewService
@@ -37,6 +38,7 @@ from src.data.repositories.collection_activity_repository import (
 from src.data.repositories.collection_case_repository import CollectionCaseRepository
 from src.data.repositories.customer_repository import CustomerRepository
 from src.data.repositories.invoice_repository import InvoiceRepository
+from src.data.repositories.purchase_order_repository import PurchaseOrderRepository
 from src.data.repositories.reminder_history_repository import ReminderHistoryRepository
 from src.data.repositories.reminder_template_repository import (
     ReminderTemplateRepository,
@@ -458,6 +460,10 @@ async def normalization_node(
             updated_extracted["due_date"]
         )
 
+    raw_po_number = updated_extracted.get("po_number")
+    norm_po_number = NormalizationService.normalize_po_number(raw_po_number)
+    updated_extracted["po_number"] = norm_po_number
+
     return {
         "normalized_invoice_number": norm_inv_num,
         "normalized_customer_name": norm_cust_name,
@@ -590,6 +596,7 @@ def _build_invoice_creation_service(db) -> InvoiceCreationService:
         invoice_repository=InvoiceRepository(db),
         collection_case_service=case_service,
         aging_snapshot_repository=AgingSnapshotRepository(db),
+        po_link_service=PoLinkService(PurchaseOrderRepository(db)),
     )
 
 
@@ -628,6 +635,7 @@ async def invoice_creation_node(
         tax_amount=ext["tax_amount"],
         total_amount=ext["total_amount"],
         batch_id=state.batch_id,
+        po_number=ext.get("po_number"),
     )
 
     await audit_service.log_action(

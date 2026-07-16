@@ -105,6 +105,14 @@ def mock_batch_service() -> AsyncMock:
 
 
 @pytest.fixture
+def mock_po_batch_service() -> AsyncMock:
+    po_batch = AsyncMock()
+    po_batch.create_upload_batch = AsyncMock(return_value=uuid4())
+    po_batch.process_batch_async = AsyncMock()
+    return po_batch
+
+
+@pytest.fixture
 def mock_payment_service() -> AsyncMock:
     payment = AsyncMock()
     upload = MagicMock()
@@ -118,11 +126,13 @@ def document_upload_service(
     db_session: AsyncSession,
     mock_classifier: AsyncMock,
     mock_batch_service: AsyncMock,
+    mock_po_batch_service: AsyncMock,
     mock_payment_service: AsyncMock,
 ) -> DocumentUploadService:
     return DocumentUploadService(
         document_upload_repository=DocumentUploadRepository(db_session),
         batch_service=mock_batch_service,
+        po_batch_service=mock_po_batch_service,
         payment_upload_service=mock_payment_service,
         classification_agent=mock_classifier,
     )
@@ -238,7 +248,7 @@ async def test_confirm_routing_routes_invoices_and_payments(
     mock_payment_service.process_payment_upload.assert_awaited_once()
     payment_call = mock_payment_service.process_payment_upload.await_args
     assert payment_call.kwargs["raw_text"] == "UTR payment text"
-    assert payment_call.kwargs.get("pdf_bytes") is None
+    assert payment_call.kwargs.get("pdf_bytes") == b"pay"
 
     routed_invoice = next(f for f in routed.files if f.file_name == "inv_low.pdf")
     routed_payment = next(f for f in routed.files if f.file_name == "pay_low.pdf")
@@ -248,6 +258,51 @@ async def test_confirm_routing_routes_invoices_and_payments(
     assert routed_payment.status == "ROUTED"
     assert routed_payment.target_type == "PAYMENT_UPLOAD"
     assert routed_payment.target_id == payment_id
+
+
+@pytest.mark.asyncio
+async def test_confirm_routing_routes_purchase_orders(
+    document_upload_service: DocumentUploadService,
+    mock_classifier: AsyncMock,
+    mock_po_batch_service: AsyncMock,
+) -> None:
+    po_batch_id = uuid4()
+    mock_po_batch_service.create_upload_batch = AsyncMock(return_value=po_batch_id)
+    mock_classifier.classify = AsyncMock(
+        return_value=_classification("PURCHASE_ORDER", 55.0)
+    )
+
+    with patch(
+        "src.core.services.document_upload_service.PDFExtractionService.extract_text",
+        return_value="Purchase Order PO-4521",
+    ):
+        ingest = await document_upload_service.ingest(
+            file_name="po_low.pdf",
+            file_bytes=b"pdf-bytes",
+            uploaded_by=uuid4(),
+        )
+
+    confirmations = [
+        DocumentUploadFileConfirmation(
+            file_id=ingest.files[0].id,
+            document_type="PURCHASE_ORDER",
+        )
+    ]
+
+    with patch(
+        "src.core.services.document_upload_service.asyncio.create_task"
+    ) as mock_create_task:
+        mock_create_task.return_value = MagicMock()
+        routed = await document_upload_service.confirm_routing(
+            session_id=ingest.session_id,
+            confirmations=confirmations,
+        )
+
+    mock_po_batch_service.create_upload_batch.assert_awaited_once()
+    routed_po = routed.files[0]
+    assert routed_po.status == "ROUTED"
+    assert routed_po.target_type == "PO_BATCH"
+    assert routed_po.target_id == po_batch_id
 
 
 @pytest.mark.asyncio

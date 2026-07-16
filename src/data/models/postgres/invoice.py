@@ -40,6 +40,10 @@ class Invoice(Base):
     batch_id: Mapped[UUID] = mapped_column(
         ForeignKey(f"{AR_SCHEMA}.invoice_upload_batches.id"), nullable=False
     )
+    po_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    po_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey(f"{AR_SCHEMA}.purchase_orders.id"), nullable=True
+    )
 
     # Soft Delete
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -60,6 +64,7 @@ class Invoice(Base):
 
     customer = relationship("Customer", back_populates="invoices")
     batch = relationship("InvoiceUploadBatch", back_populates="invoices")
+    purchase_order = relationship("PurchaseOrder", back_populates="invoices")
     items = relationship(
         "InvoiceItem", back_populates="invoice", cascade="all, delete-orphan"
     )

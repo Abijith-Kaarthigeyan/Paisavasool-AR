@@ -108,6 +108,63 @@ class ValidationService:
                 )
 
     @staticmethod
+    def validate_purchase_order(po_data: dict[str, Any]) -> None:
+        """Validates structured purchase order data based on business rules."""
+        po_number = po_data.get("po_number")
+        if not po_number or not str(po_number).strip():
+            raise ValidationException("PO number is required.")
+
+        customer_name = po_data.get("customer_name")
+        if not customer_name or not str(customer_name).strip():
+            raise ValidationException("Customer name is required.")
+
+        currency = po_data.get("currency")
+        if not currency:
+            raise ValidationException("Currency is required.")
+        if currency not in {"INR", "USD", "EUR", "GBP"}:
+            raise ValidationException(f"Unsupported currency: {currency}")
+
+        po_date_val = po_data.get("po_date")
+        if not po_date_val:
+            raise ValidationException("PO date is required.")
+
+        def parse_date(d: Any) -> date:
+            if isinstance(d, date):
+                return d
+            if isinstance(d, str):
+                try:
+                    return date.fromisoformat(d)
+                except ValueError as err:
+                    raise ValidationException(f"Invalid date format: {d}") from err
+            raise ValidationException(f"Invalid date type: {type(d)}")
+
+        parse_date(po_date_val)
+
+        total_amount = float(po_data.get("total_amount", 0.0))
+        subtotal_amount = float(po_data.get("subtotal_amount", 0.0))
+        tax_amount = float(po_data.get("tax_amount", 0.0))
+
+        if total_amount <= 0:
+            raise ValidationException("PO total amount must be greater than 0.")
+
+        items = po_data.get("po_items", [])
+        if not items and subtotal_amount <= 0:
+            raise ValidationException(
+                "Either po_items or subtotal_amount must be present and non-zero."
+            )
+
+        if items:
+            item_sum = sum(float(item.get("amount", 0.0)) for item in items)
+            if abs((item_sum + tax_amount) - total_amount) >= 0.01:
+                raise ValidationException(
+                    f"Sum of items ({item_sum}) + tax ({tax_amount}) does not equal total amount ({total_amount})."
+                )
+        elif abs((subtotal_amount + tax_amount) - total_amount) >= 0.01:
+            raise ValidationException(
+                f"Subtotal ({subtotal_amount}) + tax ({tax_amount}) does not equal total amount ({total_amount})."
+            )
+
+    @staticmethod
     def validate_payment(payment_data: dict[str, Any]) -> None:
         """Validates payment extraction data based on business rules.
 

@@ -1,10 +1,15 @@
+from __future__ import annotations
+
 from datetime import date, datetime
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 
 from src.schemas.customer import CustomerResponse
+
+if TYPE_CHECKING:
+    from src.schemas.purchase_order import PurchaseOrderSummary
 
 SupportedCurrency = Literal["INR", "USD", "EUR", "GBP"]
 InvoiceStatus = Literal[
@@ -37,6 +42,7 @@ class ExtractedInvoiceSchema(BaseModel):
     subtotal_amount: float
     tax_amount: float
     total_amount: float
+    po_number: str | None = None
     customer_email: str | None = None
     customer_phone: str | None = None
     customer_address: str | None = None
@@ -60,6 +66,9 @@ class InvoiceResponse(InvoiceBase):
     customer_id: UUID
     customer: CustomerResponse | None = None
     batch_id: UUID
+    po_number: str | None = None
+    po_id: UUID | None = None
+    purchase_order: PurchaseOrderSummary | None = None
     current_version: int = 1
     created_at: datetime
     updated_at: datetime

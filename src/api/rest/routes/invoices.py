@@ -1,6 +1,7 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy import inspect as sa_inspect
 
 from src.api.rest.dependencies import get_invoice_amendment_service, get_invoice_service
 from src.core.security.dependencies import require_roles
@@ -48,9 +49,25 @@ async def list_invoices(
         offset=offset,
     )
     return InvoiceListResponse(
-        invoices=[InvoiceResponse.model_validate(inv) for inv in invoices]
+        invoices=[
+            _invoice_list_response(inv) for inv in invoices
+        ]
     )
 
+
+def _invoice_list_response(invoice) -> InvoiceResponse:
+    """Serialize list rows without lazy-loading invoice.purchase_order.
+
+    List queries only selectinload customer. Accessing the purchase_order
+    relationship during Pydantic validation triggers MissingGreenlet in async.
+    """
+    state = sa_inspect(invoice)
+    payload = {attr.key: getattr(invoice, attr.key) for attr in state.mapper.column_attrs}
+    payload["customer"] = (
+        None if "customer" in state.unloaded else invoice.customer
+    )
+    payload["purchase_order"] = None
+    return InvoiceResponse.model_validate(payload)
 
 @router.get("/{id}", response_model=InvoiceResponse)
 async def get_invoice(
@@ -63,7 +80,7 @@ async def get_invoice(
     invoice_service: InvoiceService = Depends(get_invoice_service),
 ):
     """Fetches details of a specific invoice by its ID."""
-    return await invoice_service.get_invoice(id)
+    return await invoice_service.get_invoice_detail(id)
 
 
 @router.get("/{id}/items", response_model=list[InvoiceItemResponse])

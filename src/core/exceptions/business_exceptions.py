@@ -88,3 +88,13 @@ class CustomerNotFoundException(AppException):
 class PaymentNotFoundException(AppException):
     def __init__(self, message: str = "Payment not found"):
         super().__init__(message, status_code=404)
+
+
+class PurchaseOrderNotFoundException(AppException):
+    def __init__(self, message: str = "Purchase order not found"):
+        super().__init__(message, status_code=404)
+
+
+class PoLinkValidationException(BusinessException):
+    def __init__(self, message: str = "Purchase order link validation failed"):
+        super().__init__(message, status_code=400)

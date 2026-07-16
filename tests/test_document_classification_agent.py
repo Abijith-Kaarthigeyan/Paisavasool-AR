@@ -38,6 +38,15 @@ def test_build_heuristic_hints_payment_signals() -> None:
     assert "utr" in hints.lower() or "payment" in hints.lower()
 
 
+def test_build_heuristic_hints_purchase_order_signals() -> None:
+    hints = _build_heuristic_hints(
+        "po_4521.pdf",
+        "Purchase Order PO-4521\nShip To: Acme Corp\nQty Unit Price",
+    )
+    assert "PURCHASE_ORDER" in hints
+    assert "purchase" in hints.lower() or "po" in hints.lower()
+
+
 def test_build_heuristic_hints_empty_text() -> None:
     hints = _build_heuristic_hints("doc.pdf", "   ")
     assert "empty" in hints.lower()
@@ -156,7 +165,10 @@ async def test_document_classification_agent_groq_fallback(
 
     with patch(
         "src.core.services.document_classification_agent.settings"
-    ) as mock_settings:
+    ) as mock_settings, patch(
+        "src.core.services.document_classification_agent.iter_groq_api_keys",
+        return_value=[("Groq API", "groq-key")],
+    ):
         mock_settings.OPENROUTER_API_KEY = "sk-or-v1-testkey"
         mock_settings.GEMINI_API_KEY = "gemini-key"
         mock_settings.GEMINI_MODEL_NAME = "gemini-2.5-flash"
@@ -197,7 +209,10 @@ async def test_document_classification_agent_all_engines_fail(
 
     with patch(
         "src.core.services.document_classification_agent.settings"
-    ) as mock_settings:
+    ) as mock_settings, patch(
+        "src.core.services.document_classification_agent.iter_groq_api_keys",
+        return_value=[("Groq API", "groq-key")],
+    ):
         mock_settings.OPENROUTER_API_KEY = "sk-or-v1-testkey"
         mock_settings.GEMINI_API_KEY = "gemini-key"
         mock_settings.GEMINI_MODEL_NAME = "gemini-2.5-flash"

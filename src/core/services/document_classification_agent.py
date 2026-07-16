@@ -25,6 +25,12 @@ _PAYMENT_HINTS = re.compile(
     r"transaction\s*id|ref(?:erence)?\s*(no|number|#)",
     re.IGNORECASE,
 )
+_PO_HINTS = re.compile(
+    r"purchase\s*order|p\.?\s*o\.?\s*(#|no\.?|number)|po[-\s]?\d+|"
+    r"buyer'?s?\s*order|order\s*date|ship\s*to|deliver\s*to|"
+    r"vendor|supplier|qty|quantity|unit\s*price",
+    re.IGNORECASE,
+)
 
 
 def _build_heuristic_hints(file_name: str, raw_text: str) -> str:
@@ -40,18 +46,24 @@ def _build_heuristic_hints(file_name: str, raw_text: str) -> str:
         hints.append(
             "Regex signals suggest PAYMENT (UTR/NEFT/remittance or payment confirmation language)."
         )
+    if _PO_HINTS.search(combined):
+        hints.append(
+            "Regex signals suggest PURCHASE_ORDER (PO number, buyer order, or vendor line items)."
+        )
     if not raw_text.strip():
         hints.append("Extracted text is empty — classification may be unreliable.")
     if re.search(r"invoice", file_name, re.IGNORECASE):
         hints.append(f"Filename '{file_name}' contains 'invoice'.")
     if re.search(r"payment|utr|remittance|receipt", file_name, re.IGNORECASE):
         hints.append(f"Filename '{file_name}' suggests a payment document.")
+    if re.search(r"purchase[\s_-]?order|^po[-_\s]?\d|po\.pdf", file_name, re.IGNORECASE):
+        hints.append(f"Filename '{file_name}' suggests a purchase order document.")
 
     return "\n".join(hints) if hints else "No strong heuristic signals detected."
 
 
 class DocumentClassificationAgent:
-    """Classifies uploaded PDF documents into INVOICE, PAYMENT, or UNKNOWN.
+    """Classifies uploaded PDF documents into INVOICE, PAYMENT, PURCHASE_ORDER, or UNKNOWN.
 
     Mirrors EmailIntakeClassificationAgent with OpenRouter fallback chain,
     direct Gemini, and Groq (primary key, then Groq API 2 key).

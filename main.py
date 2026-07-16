@@ -25,6 +25,8 @@ from src.api.rest.routes.email_send_routes import router as email_send_router
 from src.api.rest.routes.invoices import router as invoice_router
 from src.api.rest.routes.payment_review import router as payment_review_router
 from src.api.rest.routes.payment_upload import router as payment_upload_router
+from src.api.rest.routes.purchase_orders import router as purchase_orders_router
+from src.api.rest.routes.purchase_order_upload import router as po_upload_router
 from src.api.rest.routes.review import router as review_router
 from src.api.rest.routes.upload import router as upload_router
 from src.config.settings import settings
@@ -90,6 +92,8 @@ app.add_exception_handler(Exception, global_exception_handler)
 
 # Include API routes
 app.include_router(upload_router, prefix="/api/v1")
+app.include_router(po_upload_router, prefix="/api/v1")
+app.include_router(purchase_orders_router, prefix="/api/v1")
 app.include_router(document_upload_router, prefix="/api/v1")
 app.include_router(email_intake_router, prefix="/api/v1")
 app.include_router(email_send_router, prefix="/api/v1")
