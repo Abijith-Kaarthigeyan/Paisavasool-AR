@@ -93,3 +93,11 @@ class NormalizationService:
             return None
         normalized = po_number.strip().upper()
         return normalized or None
+
+    @staticmethod
+    def normalize_grn_number(grn_number: str | None) -> str | None:
+        """Normalizes a GRN number by trimming and uppercasing."""
+        if not grn_number:
+            return None
+        normalized = grn_number.strip().upper()
+        return normalized or None

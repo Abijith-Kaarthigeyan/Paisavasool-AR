@@ -21,7 +21,6 @@ from src.core.services.purchase_order_creation_service import (
     PurchaseOrderCreationService,
 )
 from src.core.services.purchase_order_item_service import PurchaseOrderItemService
-from src.core.services.review_service import ReviewService
 from src.core.services.validation_service import ValidationService
 from src.data.repositories.audit_repository import AuditRepository
 from src.data.repositories.customer_repository import CustomerRepository
@@ -30,7 +29,6 @@ from src.data.repositories.purchase_order_batch_repository import (
     PurchaseOrderBatchRepository,
 )
 from src.data.repositories.purchase_order_repository import PurchaseOrderRepository
-from src.data.repositories.review_repository import ReviewRepository
 from src.observability.logging.logger import logger
 from src.schemas.purchase_order import ExtractedPurchaseOrderSchema
 
@@ -47,7 +45,6 @@ class PoUploadState(BaseModel):
     validation_passed: bool = False
     duplicate_found: bool = False
     existing_po_id: UUID | None = None
-    review_item_id: UUID | None = None
     review_required: bool = False
     review_reason: str | None = None
     batch_status: str = "PROCESSING"
@@ -311,6 +308,9 @@ async def po_creation_node(
         tax_amount=ext["tax_amount"],
         total_amount=ext["total_amount"],
         batch_id=state.batch_id,
+        source_file_path=config["configurable"].get("source_file_path"),
+        source_file_name=config["configurable"].get("source_file_name")
+        or state.file_name,
     )
 
     await audit_service.log_action(
@@ -340,35 +340,6 @@ async def po_item_creation_node(
     return {}
 
 
-async def review_queue_node(
-    state: PoUploadState, config: RunnableConfig
-) -> dict[str, Any]:
-    if not state.review_required:
-        return {}
-
-    db = config["configurable"]["db"]
-    user_id = config["configurable"]["user_id"]
-    file_id = config["configurable"]["file_id"]
-    review_service = ReviewService(ReviewRepository(db))
-    audit_service = AuditService(AuditRepository(db))
-
-    review_item = await review_service.create_review_item(
-        batch_id=state.batch_id,
-        invoice_id=None,
-        review_reason=state.review_reason or "VALIDATION_FAILED",
-        batch_file_id=file_id,
-    )
-
-    await audit_service.log_action(
-        action="REVIEW_CREATED",
-        entity_type="ReviewQueue",
-        entity_id=review_item.id,
-        user_id=user_id,
-        metadata={"review_reason": review_item.review_reason},
-    )
-    return {"review_item_id": review_item.id}
-
-
 async def audit_node(state: PoUploadState, config: RunnableConfig) -> dict[str, Any]:
     return {}
 
@@ -387,29 +358,21 @@ async def batch_update_node(
 
     batch.processed_files += 1
 
-    if state.review_required and state.review_reason == "DUPLICATE_PO":
-        batch.pending_review_count += 1
-        error_payload = {
-            "reason": "DUPLICATE_PO",
-            "review_item_id": str(state.review_item_id)
-            if state.review_item_id
-            else None,
-            "existing_po_id": str(state.existing_po_id)
-            if state.existing_po_id
-            else None,
-            "raw_text": state.raw_text or "",
-        }
-        await batch_repo.update_batch_file_status(
-            file_id=file_id,
-            status="PENDING_REVIEW",
-            error_message=json.dumps(error_payload),
-        )
-    elif state.review_required:
+    if state.review_required:
+        # PO pipeline has no review_queue (invoice-only FKs). Reject duplicates
+        # and other failures by marking the file FAILED with a structured reason.
         batch.failed_count += 1
-        error_payload = {
+        error_payload: dict[str, Any] = {
             "reason": state.review_reason or "VALIDATION_FAILED",
             "raw_text": state.raw_text or "",
         }
+        if state.review_reason == "DUPLICATE_PO" and state.existing_po_id:
+            error_payload["existing_po_id"] = str(state.existing_po_id)
+            logger.info(
+                "Rejecting duplicate PO for file %s; existing PO %s",
+                file_id,
+                state.existing_po_id,
+            )
         await batch_repo.update_batch_file_status(
             file_id=file_id,
             status="FAILED",
@@ -425,26 +388,26 @@ async def batch_update_node(
 
 def route_after_pdf(
     state: PoUploadState,
-) -> Literal["ai_extraction", "review_queue_node"]:
-    return "review_queue_node" if state.review_required else "ai_extraction"
+) -> Literal["ai_extraction", "audit"]:
+    return "audit" if state.review_required else "ai_extraction"
 
 
 def route_after_ai(
     state: PoUploadState,
-) -> Literal["normalization", "review_queue_node"]:
-    return "review_queue_node" if state.review_required else "normalization"
+) -> Literal["normalization", "audit"]:
+    return "audit" if state.review_required else "normalization"
 
 
 def route_after_validation(
     state: PoUploadState,
-) -> Literal["customer_resolution", "review_queue_node"]:
-    return "customer_resolution" if state.validation_passed else "review_queue_node"
+) -> Literal["customer_resolution", "audit"]:
+    return "customer_resolution" if state.validation_passed else "audit"
 
 
 def route_after_duplicate(
     state: PoUploadState,
-) -> Literal["po_creation", "review_queue_node"]:
-    return "review_queue_node" if state.duplicate_found else "po_creation"
+) -> Literal["po_creation", "audit"]:
+    return "audit" if state.duplicate_found else "po_creation"
 
 
 def create_po_agent_graph():
@@ -458,7 +421,6 @@ def create_po_agent_graph():
     workflow.add_node("duplicate_detection", duplicate_detection_node)
     workflow.add_node("po_creation", po_creation_node)
     workflow.add_node("po_item_creation", po_item_creation_node)
-    workflow.add_node("review_queue_node", review_queue_node)
     workflow.add_node("audit", audit_node)
     workflow.add_node("batch_update", batch_update_node)
 
@@ -466,12 +428,12 @@ def create_po_agent_graph():
     workflow.add_conditional_edges(
         "pdf_extraction",
         route_after_pdf,
-        {"ai_extraction": "ai_extraction", "review_queue_node": "review_queue_node"},
+        {"ai_extraction": "ai_extraction", "audit": "audit"},
     )
     workflow.add_conditional_edges(
         "ai_extraction",
         route_after_ai,
-        {"normalization": "normalization", "review_queue_node": "review_queue_node"},
+        {"normalization": "normalization", "audit": "audit"},
     )
     workflow.add_edge("normalization", "validation")
     workflow.add_conditional_edges(
@@ -479,18 +441,17 @@ def create_po_agent_graph():
         route_after_validation,
         {
             "customer_resolution": "customer_resolution",
-            "review_queue_node": "review_queue_node",
+            "audit": "audit",
         },
     )
     workflow.add_edge("customer_resolution", "duplicate_detection")
     workflow.add_conditional_edges(
         "duplicate_detection",
         route_after_duplicate,
-        {"po_creation": "po_creation", "review_queue_node": "review_queue_node"},
+        {"po_creation": "po_creation", "audit": "audit"},
     )
     workflow.add_edge("po_creation", "po_item_creation")
     workflow.add_edge("po_item_creation", "audit")
-    workflow.add_edge("review_queue_node", "audit")
     workflow.add_edge("audit", "batch_update")
     workflow.add_edge("batch_update", END)
 

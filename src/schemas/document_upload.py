@@ -4,12 +4,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-DocumentType = Literal["INVOICE", "PAYMENT", "PURCHASE_ORDER", "UNKNOWN"]
+DocumentType = Literal["INVOICE", "PAYMENT", "PURCHASE_ORDER", "GRN", "UNKNOWN"]
 DocumentFileStatus = Literal["PENDING_CONFIRMATION", "READY", "ROUTED", "FAILED"]
 DocumentSessionStatus = Literal[
     "CLASSIFYING", "AWAITING_CONFIRMATION", "ROUTING", "COMPLETED", "FAILED"
 ]
-DocumentTargetType = Literal["INVOICE_BATCH", "PO_BATCH", "PAYMENT_UPLOAD"]
+DocumentTargetType = Literal["INVOICE_BATCH", "PO_BATCH", "PAYMENT_UPLOAD", "GRN_BATCH"]
 
 CONFIDENCE_THRESHOLD = 80.0
 
@@ -32,7 +32,7 @@ class DocumentUploadFileConfirmation(BaseModel):
     """User override for an ambiguous file before routing."""
 
     file_id: UUID
-    document_type: Literal["INVOICE", "PAYMENT", "PURCHASE_ORDER"]
+    document_type: Literal["INVOICE", "PAYMENT", "PURCHASE_ORDER", "GRN"]
 
 
 class DocumentUploadFileResponse(BaseModel):

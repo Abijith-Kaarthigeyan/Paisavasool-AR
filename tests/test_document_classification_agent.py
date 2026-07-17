@@ -47,6 +47,15 @@ def test_build_heuristic_hints_purchase_order_signals() -> None:
     assert "purchase" in hints.lower() or "po" in hints.lower()
 
 
+def test_build_heuristic_hints_grn_signals() -> None:
+    hints = _build_heuristic_hints(
+        "grn_1001.pdf",
+        "Goods Receipt Note GRN-1001\nQuantity received: 10\nPO-4521",
+    )
+    assert "GRN" in hints
+    assert "grn" in hints.lower() or "receipt" in hints.lower()
+
+
 def test_build_heuristic_hints_empty_text() -> None:
     hints = _build_heuristic_hints("doc.pdf", "   ")
     assert "empty" in hints.lower()

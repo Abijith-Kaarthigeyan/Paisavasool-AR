@@ -82,6 +82,17 @@ class PurchaseOrderBatchRepository(SessionMixin):
             await self.db.flush()
         return file
 
+    async def update_batch_file_source_path(
+        self,
+        file_id: UUID,
+        source_file_path: str,
+    ) -> PurchaseOrderUploadFile | None:
+        file = await self.get_batch_file(file_id)
+        if file:
+            file.source_file_path = source_file_path
+            await self.db.flush()
+        return file
+
     async def get_batch_files(self, batch_id: UUID) -> list[PurchaseOrderUploadFile]:
         result = await self.db.execute(
             select(PurchaseOrderUploadFile).where(

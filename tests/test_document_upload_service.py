@@ -113,6 +113,14 @@ def mock_po_batch_service() -> AsyncMock:
 
 
 @pytest.fixture
+def mock_grn_batch_service() -> AsyncMock:
+    grn_batch = AsyncMock()
+    grn_batch.create_upload_batch = AsyncMock(return_value=uuid4())
+    grn_batch.process_batch_async = AsyncMock()
+    return grn_batch
+
+
+@pytest.fixture
 def mock_payment_service() -> AsyncMock:
     payment = AsyncMock()
     upload = MagicMock()
@@ -127,6 +135,7 @@ def document_upload_service(
     mock_classifier: AsyncMock,
     mock_batch_service: AsyncMock,
     mock_po_batch_service: AsyncMock,
+    mock_grn_batch_service: AsyncMock,
     mock_payment_service: AsyncMock,
 ) -> DocumentUploadService:
     return DocumentUploadService(
@@ -134,6 +143,7 @@ def document_upload_service(
         batch_service=mock_batch_service,
         po_batch_service=mock_po_batch_service,
         payment_upload_service=mock_payment_service,
+        grn_batch_service=mock_grn_batch_service,
         classification_agent=mock_classifier,
     )
 
@@ -303,6 +313,51 @@ async def test_confirm_routing_routes_purchase_orders(
     assert routed_po.status == "ROUTED"
     assert routed_po.target_type == "PO_BATCH"
     assert routed_po.target_id == po_batch_id
+
+
+@pytest.mark.asyncio
+async def test_confirm_routing_routes_grns(
+    document_upload_service: DocumentUploadService,
+    mock_classifier: AsyncMock,
+    mock_grn_batch_service: AsyncMock,
+) -> None:
+    grn_batch_id = uuid4()
+    mock_grn_batch_service.create_upload_batch = AsyncMock(return_value=grn_batch_id)
+    mock_classifier.classify = AsyncMock(
+        return_value=_classification("GRN", 55.0)
+    )
+
+    with patch(
+        "src.core.services.document_upload_service.PDFExtractionService.extract_text",
+        return_value="Goods Receipt Note GRN-1001 PO-4521",
+    ):
+        ingest = await document_upload_service.ingest(
+            file_name="grn_low.pdf",
+            file_bytes=b"pdf-bytes",
+            uploaded_by=uuid4(),
+        )
+
+    confirmations = [
+        DocumentUploadFileConfirmation(
+            file_id=ingest.files[0].id,
+            document_type="GRN",
+        )
+    ]
+
+    with patch(
+        "src.core.services.document_upload_service.asyncio.create_task"
+    ) as mock_create_task:
+        mock_create_task.return_value = MagicMock()
+        routed = await document_upload_service.confirm_routing(
+            session_id=ingest.session_id,
+            confirmations=confirmations,
+        )
+
+    mock_grn_batch_service.create_upload_batch.assert_awaited_once()
+    routed_grn = routed.files[0]
+    assert routed_grn.status == "ROUTED"
+    assert routed_grn.target_type == "GRN_BATCH"
+    assert routed_grn.target_id == grn_batch_id
 
 
 @pytest.mark.asyncio

@@ -67,6 +67,8 @@ class PurchaseOrderRepository:
         total_amount: float,
         batch_id: UUID | None = None,
         status: str = "OPEN",
+        source_file_path: str | None = None,
+        source_file_name: str | None = None,
     ) -> PurchaseOrder:
         purchase_order = PurchaseOrder(
             po_number=po_number,
@@ -78,6 +80,8 @@ class PurchaseOrderRepository:
             total_amount=total_amount,
             status=status,
             batch_id=batch_id,
+            source_file_path=source_file_path,
+            source_file_name=source_file_name,
         )
         self.db.add(purchase_order)
         await self.db.flush()

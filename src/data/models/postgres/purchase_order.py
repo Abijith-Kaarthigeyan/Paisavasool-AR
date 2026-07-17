@@ -26,6 +26,8 @@ class PurchaseOrder(Base):
     batch_id: Mapped[UUID | None] = mapped_column(
         ForeignKey(f"{AR_SCHEMA}.purchase_order_upload_batches.id"), nullable=True
     )
+    source_file_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    source_file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(
@@ -51,3 +53,6 @@ class PurchaseOrder(Base):
         cascade="all, delete-orphan",
     )
     invoices = relationship("Invoice", back_populates="purchase_order")
+    goods_receipt_notes = relationship(
+        "GoodsReceiptNote", back_populates="purchase_order"
+    )

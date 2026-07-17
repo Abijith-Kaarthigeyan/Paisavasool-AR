@@ -165,6 +165,41 @@ class ValidationService:
             )
 
     @staticmethod
+    def validate_grn(grn_data: dict[str, Any]) -> None:
+        """Validates structured goods receipt note data based on business rules."""
+        grn_number = grn_data.get("grn_number")
+        if not grn_number or not str(grn_number).strip():
+            raise ValidationException("GRN number is required.")
+
+        grn_date_val = grn_data.get("grn_date")
+        if not grn_date_val:
+            raise ValidationException("GRN date is required.")
+
+        def parse_date(d: Any) -> date:
+            if isinstance(d, date):
+                return d
+            if isinstance(d, str):
+                try:
+                    return date.fromisoformat(d)
+                except ValueError as err:
+                    raise ValidationException(f"Invalid date format: {d}") from err
+            raise ValidationException(f"Invalid date type: {type(d)}")
+
+        parse_date(grn_date_val)
+
+        items = grn_data.get("grn_items") or []
+        for item in items:
+            description = item.get("description") if isinstance(item, dict) else None
+            if not description or not str(description).strip():
+                raise ValidationException("GRN item description is required.")
+            try:
+                quantity = float(item.get("quantity", 0.0))
+            except (TypeError, ValueError) as err:
+                raise ValidationException("GRN item quantity must be numeric.") from err
+            if quantity <= 0:
+                raise ValidationException("GRN item quantity must be greater than 0.")
+
+    @staticmethod
     def validate_payment(payment_data: dict[str, Any]) -> None:
         """Validates payment extraction data based on business rules.
 

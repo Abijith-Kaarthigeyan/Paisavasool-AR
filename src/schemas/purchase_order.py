@@ -2,7 +2,7 @@ from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 from src.schemas.customer import CustomerResponse
 from src.schemas.invoice import InvoiceItemBase, SupportedCurrency
@@ -48,6 +48,12 @@ class PurchaseOrderResponse(BaseModel):
     batch_id: UUID | None = None
     created_at: datetime
     updated_at: datetime
+    source_file_path: str | None = Field(default=None, exclude=True)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def has_source_pdf(self) -> bool:
+        return self.source_file_path is not None
 
     class Config:
         from_attributes = True

@@ -28,6 +28,8 @@ class PurchaseOrderCreationService:
         total_amount: float,
         batch_id: UUID,
         status: str = "OPEN",
+        source_file_path: str | None = None,
+        source_file_name: str | None = None,
     ) -> PurchaseOrder:
         """Creates a purchase order and backfills invoice links when configured."""
         logger.info(
@@ -43,6 +45,8 @@ class PurchaseOrderCreationService:
             total_amount=total_amount,
             batch_id=batch_id,
             status=status,
+            source_file_path=source_file_path,
+            source_file_name=source_file_name,
         )
 
         if self.po_link_service is not None:

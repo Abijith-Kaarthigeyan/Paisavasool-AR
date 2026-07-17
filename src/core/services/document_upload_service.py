@@ -4,6 +4,7 @@ from uuid import UUID
 from src.core.exceptions.business_exceptions import ValidationException
 from src.core.services.batch_service import BatchService
 from src.core.services.document_classification_agent import DocumentClassificationAgent
+from src.core.services.grn_batch_service import GrnBatchService
 from src.core.services.payment_upload_service import PaymentUploadService
 from src.core.services.po_batch_service import PoBatchService
 from src.core.services.pdf_extraction_service import PDFExtractionService
@@ -31,12 +32,14 @@ class DocumentUploadService:
         batch_service: BatchService,
         po_batch_service: PoBatchService,
         payment_upload_service: PaymentUploadService,
+        grn_batch_service: GrnBatchService,
         classification_agent: DocumentClassificationAgent | None = None,
     ):
         self.document_upload_repository = document_upload_repository
         self.batch_service = batch_service
         self.po_batch_service = po_batch_service
         self.payment_upload_service = payment_upload_service
+        self.grn_batch_service = grn_batch_service
         self.classification_agent = (
             classification_agent or DocumentClassificationAgent()
         )
@@ -186,7 +189,7 @@ class DocumentUploadService:
         return await self.route_session(session_id)
 
     async def route_session(self, session_id: UUID) -> DocumentUploadSessionResponse:
-        """Routes confirmed files to invoice, PO, or payment upload pipelines."""
+        """Routes confirmed files to invoice, PO, GRN, or payment upload pipelines."""
         session = await self.document_upload_repository.get_session_by_id(session_id)
         if not session:
             raise ValidationException(
@@ -204,6 +207,7 @@ class DocumentUploadService:
 
         invoice_files = [f for f in routable if f.confirmed_type == "INVOICE"]
         po_files = [f for f in routable if f.confirmed_type == "PURCHASE_ORDER"]
+        grn_files = [f for f in routable if f.confirmed_type == "GRN"]
 
         batch_id: UUID | None = None
         if invoice_files:
@@ -313,6 +317,57 @@ class DocumentUploadService:
                             f.confirmed_type == "PURCHASE_ORDER"
                             and f.file_name in routed_names
                         ):
+                            f.status = "FAILED"
+                            f.error_message = str(e)
+                            await self.document_upload_repository.update_file(f)
+
+        session = await self._reload_session(session_id)
+        if grn_files:
+            files_data = [
+                (f.file_name, f.file_data) for f in grn_files if f.file_data is not None
+            ]
+            routed_names = {name for name, _ in files_data}
+            if not files_data:
+                for f in session.files:
+                    if f.confirmed_type == "GRN":
+                        f.status = "FAILED"
+                        f.error_message = "Missing PDF data for routing."
+                        await self.document_upload_repository.update_file(f)
+            else:
+                try:
+                    uploaded_by = session.uploaded_by
+                    source_file_name = session.source_file_name
+                    grn_batch_id = await self.grn_batch_service.create_upload_batch(
+                        file_name=source_file_name,
+                        files_data=files_data,
+                        uploaded_by=uploaded_by,
+                    )
+                    session = await self._reload_session(session_id)
+                    for f in session.files:
+                        if f.file_name not in routed_names:
+                            continue
+                        f.status = "ROUTED"
+                        f.target_type = "GRN_BATCH"
+                        f.target_id = grn_batch_id
+                        f.file_data = None
+                        await self.document_upload_repository.update_file(f)
+
+                    asyncio.create_task(
+                        self.grn_batch_service.process_batch_async(
+                            batch_id=grn_batch_id,
+                            files_data=files_data,
+                            uploaded_by=uploaded_by,
+                        )
+                    )
+                except Exception as e:
+                    logger.exception(
+                        "Failed to route GRN files for session %s: %s",
+                        session_id,
+                        str(e),
+                    )
+                    session = await self._reload_session(session_id)
+                    for f in session.files:
+                        if f.confirmed_type == "GRN" and f.file_name in routed_names:
                             f.status = "FAILED"
                             f.error_message = str(e)
                             await self.document_upload_repository.update_file(f)

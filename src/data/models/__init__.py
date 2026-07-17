@@ -22,6 +22,10 @@ from src.data.models.postgres.payment_match import PaymentMatch
 from src.data.models.postgres.payment_promise import PaymentPromise
 from src.data.models.postgres.payment_review_queue import PaymentReviewQueue
 from src.data.models.postgres.payment_upload import PaymentUpload
+from src.data.models.postgres.goods_receipt_note import GoodsReceiptNote
+from src.data.models.postgres.goods_receipt_note_item import GoodsReceiptNoteItem
+from src.data.models.postgres.grn_upload_batch import GrnUploadBatch
+from src.data.models.postgres.grn_upload_file import GrnUploadFile
 from src.data.models.postgres.purchase_order import PurchaseOrder
 from src.data.models.postgres.purchase_order_item import PurchaseOrderItem
 from src.data.models.postgres.purchase_order_upload_batch import (
@@ -54,6 +58,10 @@ __all__ = [
     "PurchaseOrderItem",
     "PurchaseOrderUploadBatch",
     "PurchaseOrderUploadFile",
+    "GoodsReceiptNote",
+    "GoodsReceiptNoteItem",
+    "GrnUploadBatch",
+    "GrnUploadFile",
     "RoleMapping",
     "UserMapping",
     "CollectionCase",

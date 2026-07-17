@@ -1,6 +1,10 @@
 from uuid import UUID
 
-from src.core.exceptions.business_exceptions import PurchaseOrderNotFoundException
+from src.core.exceptions.business_exceptions import (
+    PurchaseOrderNotFoundException,
+    SourcePdfNotFoundException,
+)
+from src.core.storage.po_document_storage import get_po_document_storage
 from src.data.models.postgres.invoice import Invoice
 from src.data.models.postgres.purchase_order import PurchaseOrder
 from src.data.models.postgres.purchase_order_item import PurchaseOrderItem
@@ -58,3 +62,18 @@ class PurchaseOrderService:
     async def get_linked_invoices(self, po_id: UUID) -> list[Invoice]:
         await self.get_purchase_order(po_id)
         return await self.invoice_repository.list_by_po_id(po_id)
+
+    async def get_source_pdf(self, po_id: UUID) -> tuple[bytes, str]:
+        purchase_order = await self.get_purchase_order(po_id)
+        if not purchase_order.source_file_path:
+            raise SourcePdfNotFoundException(
+                f"Purchase order {po_id} has no source PDF."
+            )
+        storage = get_po_document_storage()
+        if not storage.exists(purchase_order.source_file_path):
+            raise SourcePdfNotFoundException(
+                f"Source PDF for purchase order {po_id} is missing from storage."
+            )
+        content = storage.read_bytes(purchase_order.source_file_path)
+        filename = purchase_order.source_file_name or "purchase-order.pdf"
+        return content, filename

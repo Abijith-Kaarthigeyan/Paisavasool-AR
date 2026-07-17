@@ -36,6 +36,14 @@ class Settings(BaseSettings):
     EMAIL_SEND_ENABLED: bool = False
     GMAIL_SENDER_EMAIL: str = ""
 
+    # Uploaded purchase-order / GRN PDF storage
+    STORAGE_BACKEND: str = "local"
+    GCS_BUCKET: str = ""
+    GCS_PO_PREFIX: str = "paisavasool/uploaded-po"
+    PO_DOCUMENT_STORAGE_DIR: str = "/data/uploaded-po"
+    GCS_GRN_PREFIX: str = "paisavasool/uploaded-grn"
+    GRN_DOCUMENT_STORAGE_DIR: str = "/data/uploaded-grn"
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 

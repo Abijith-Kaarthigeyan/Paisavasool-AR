@@ -95,6 +95,21 @@ class PurchaseOrderNotFoundException(AppException):
         super().__init__(message, status_code=404)
 
 
+class SourcePdfNotFoundException(AppException):
+    def __init__(self, message: str = "Source PDF not found"):
+        super().__init__(message, status_code=404)
+
+
 class PoLinkValidationException(BusinessException):
     def __init__(self, message: str = "Purchase order link validation failed"):
+        super().__init__(message, status_code=400)
+
+
+class GoodsReceiptNoteNotFoundException(AppException):
+    def __init__(self, message: str = "Goods receipt note not found"):
+        super().__init__(message, status_code=404)
+
+
+class GrnLinkValidationException(BusinessException):
+    def __init__(self, message: str = "GRN link validation failed"):
         super().__init__(message, status_code=400)

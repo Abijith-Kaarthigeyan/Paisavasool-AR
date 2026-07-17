@@ -15,6 +15,7 @@ class PurchaseOrderUploadFile(Base):
         ForeignKey(f"{AR_SCHEMA}.purchase_order_upload_batches.id"), nullable=False
     )
     file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    source_file_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
     status: Mapped[str] = mapped_column(String(50), default="UPLOADED", nullable=False)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

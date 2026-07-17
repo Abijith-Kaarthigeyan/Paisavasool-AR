@@ -1,13 +1,23 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import Response
 
-from src.api.rest.dependencies import get_po_link_service, get_purchase_order_service
+from src.api.rest.dependencies import (
+    get_grn_service,
+    get_po_link_service,
+    get_purchase_order_service,
+)
+from src.api.rest.routes.invoices import _invoice_list_response
 from src.core.security.dependencies import require_roles
+from src.core.services.grn_service import GrnService
 from src.core.services.po_link_service import PoLinkService
 from src.core.services.purchase_order_service import PurchaseOrderService
 from src.schemas.auth import RoleName, TokenPayload
-from src.api.rest.routes.invoices import _invoice_list_response
+from src.schemas.goods_receipt_note import (
+    GoodsReceiptNoteListResponse,
+    GoodsReceiptNoteResponse,
+)
 from src.schemas.invoice import InvoiceListResponse
 from src.schemas.purchase_order import (
     LinkInvoiceRequest,
@@ -89,6 +99,26 @@ async def get_purchase_order_items(
     return [PurchaseOrderItemResponse.model_validate(item) for item in items]
 
 
+@router.get("/{id}/source-pdf")
+async def get_purchase_order_source_pdf(
+    id: UUID,
+    current_user: TokenPayload = Depends(
+        require_roles(
+            [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
+        )
+    ),
+    purchase_order_service: PurchaseOrderService = Depends(get_purchase_order_service),
+):
+    """Streams the original uploaded PO PDF inline for browser preview."""
+    content, filename = await purchase_order_service.get_source_pdf(id)
+    safe_name = filename.replace('"', "")
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{safe_name}"'},
+    )
+
+
 @router.get("/{id}/invoices", response_model=InvoiceListResponse)
 async def get_purchase_order_invoices(
     id: UUID,
@@ -103,6 +133,25 @@ async def get_purchase_order_invoices(
     invoices = await purchase_order_service.get_linked_invoices(id)
     return InvoiceListResponse(
         invoices=[_invoice_list_response(inv) for inv in invoices]
+    )
+
+
+@router.get("/{id}/grns", response_model=GoodsReceiptNoteListResponse)
+async def get_purchase_order_grns(
+    id: UUID,
+    current_user: TokenPayload = Depends(
+        require_roles(
+            [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE]
+        )
+    ),
+    grn_service: GrnService = Depends(get_grn_service),
+):
+    """Lists goods receipt notes linked to a specific purchase order."""
+    grns = await grn_service.list_by_po_id(id)
+    return GoodsReceiptNoteListResponse(
+        goods_receipt_notes=[
+            GoodsReceiptNoteResponse.model_validate(grn) for grn in grns
+        ]
     )
 
 

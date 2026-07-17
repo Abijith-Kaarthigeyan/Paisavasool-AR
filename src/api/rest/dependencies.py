@@ -25,6 +25,9 @@ from src.core.services.invoice_creation_service import InvoiceCreationService
 from src.core.services.invoice_domain_service import InvoiceDomainService
 from src.core.services.invoice_service import InvoiceService
 from src.core.services.po_batch_service import PoBatchService
+from src.core.services.grn_batch_service import GrnBatchService
+from src.core.services.grn_link_service import GrnLinkService
+from src.core.services.grn_service import GrnService
 from src.core.services.payment_matching_trigger_service import (
     PaymentMatchingTriggerService,
 )
@@ -44,6 +47,8 @@ from src.data.repositories.customer_credit_repository import CustomerCreditRepos
 from src.data.repositories.customer_repository import CustomerRepository
 from src.data.repositories.document_upload_repository import DocumentUploadRepository
 from src.data.repositories.email_intake_repository import EmailIntakeRepository
+from src.data.repositories.grn_batch_repository import GrnBatchRepository
+from src.data.repositories.grn_repository import GrnRepository
 from src.data.repositories.invoice_repository import InvoiceRepository
 from src.data.repositories.invoice_version_repository import InvoiceVersionRepository
 from src.data.repositories.matching_decision_repository import (
@@ -82,6 +87,34 @@ def get_po_batch_service(
     return PoBatchService(
         batch_repository=PurchaseOrderBatchRepository(db=db),
         audit_service=audit_service,
+    )
+
+
+def get_grn_batch_service(
+    db: AsyncSession = Depends(get_async_db),
+    audit_service: AuditService = Depends(get_audit_service),
+) -> GrnBatchService:
+    return GrnBatchService(
+        batch_repository=GrnBatchRepository(db=db),
+        audit_service=audit_service,
+    )
+
+
+def get_grn_link_service(
+    db: AsyncSession = Depends(get_async_db),
+) -> GrnLinkService:
+    return GrnLinkService(
+        grn_repository=GrnRepository(db=db),
+        purchase_order_repository=PurchaseOrderRepository(db=db),
+    )
+
+
+def get_grn_service(
+    db: AsyncSession = Depends(get_async_db),
+) -> GrnService:
+    return GrnService(
+        grn_repository=GrnRepository(db=db),
+        purchase_order_repository=PurchaseOrderRepository(db=db),
     )
 
 
@@ -178,12 +211,14 @@ def get_document_upload_service(
     batch_service: BatchService = Depends(get_batch_service),
     po_batch_service: PoBatchService = Depends(get_po_batch_service),
     payment_upload_service: PaymentUploadService = Depends(get_payment_upload_service),
+    grn_batch_service: GrnBatchService = Depends(get_grn_batch_service),
 ) -> DocumentUploadService:
     return DocumentUploadService(
         document_upload_repository=DocumentUploadRepository(db=db),
         batch_service=batch_service,
         po_batch_service=po_batch_service,
         payment_upload_service=payment_upload_service,
+        grn_batch_service=grn_batch_service,
     )
 
 

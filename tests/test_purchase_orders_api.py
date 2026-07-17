@@ -300,6 +300,61 @@ async def test_get_purchase_order_detail(seed_po_api_data):
     body = response.json()
     assert body["id"] == str(po_id)
     assert body["customer"]["customer_name"] == "PO API CLIENT A"
+    assert body["has_source_pdf"] is False
+    assert "source_file_path" not in body
+
+
+@pytest.mark.asyncio
+async def test_get_source_pdf_streams_inline(
+    seed_po_api_data, db_session: AsyncSession, tmp_path, monkeypatch
+):
+    from src.config.settings import settings
+
+    monkeypatch.setattr(settings, "STORAGE_BACKEND", "local")
+    monkeypatch.setattr(settings, "PO_DOCUMENT_STORAGE_DIR", str(tmp_path))
+
+    po = seed_po_api_data["po_open"]
+    relative_path = f"{po.id}/source-po.pdf"
+    pdf_bytes = b"%PDF-1.4 source-po-test"
+    (tmp_path / str(po.id)).mkdir(parents=True, exist_ok=True)
+    (tmp_path / relative_path).write_bytes(pdf_bytes)
+
+    po.source_file_path = relative_path
+    po.source_file_name = "source-po.pdf"
+    await db_session.flush()
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        detail = await client.get(
+            f"/api/v1/purchase-orders/{po.id}",
+            headers=AUTH_HEADERS,
+        )
+        pdf_response = await client.get(
+            f"/api/v1/purchase-orders/{po.id}/source-pdf",
+            headers=AUTH_HEADERS,
+        )
+
+    assert detail.status_code == 200
+    assert detail.json()["has_source_pdf"] is True
+    assert pdf_response.status_code == 200
+    assert pdf_response.headers["content-type"].startswith("application/pdf")
+    assert 'inline; filename="source-po.pdf"' in pdf_response.headers["content-disposition"]
+    assert pdf_response.content == pdf_bytes
+
+
+@pytest.mark.asyncio
+async def test_get_source_pdf_missing_returns_404(seed_po_api_data):
+    po_id = seed_po_api_data["po_open"].id
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get(
+            f"/api/v1/purchase-orders/{po_id}/source-pdf",
+            headers=AUTH_HEADERS,
+        )
+
+    assert response.status_code == 404
 
 
 @pytest.mark.asyncio

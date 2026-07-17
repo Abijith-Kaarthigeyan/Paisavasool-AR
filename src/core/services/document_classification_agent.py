@@ -31,6 +31,12 @@ _PO_HINTS = re.compile(
     r"vendor|supplier|qty|quantity|unit\s*price",
     re.IGNORECASE,
 )
+_GRN_HINTS = re.compile(
+    r"goods\s*receipt|grn[-\s]?\d+|delivery\s*note|challan|"
+    r"received\s*qty|quantity\s*received|warehouse\s*receipt|"
+    r"material\s*receipt|gr\s*note",
+    re.IGNORECASE,
+)
 
 
 def _build_heuristic_hints(file_name: str, raw_text: str) -> str:
@@ -50,6 +56,10 @@ def _build_heuristic_hints(file_name: str, raw_text: str) -> str:
         hints.append(
             "Regex signals suggest PURCHASE_ORDER (PO number, buyer order, or vendor line items)."
         )
+    if _GRN_HINTS.search(combined):
+        hints.append(
+            "Regex signals suggest GRN (goods receipt, delivery note, or received quantities)."
+        )
     if not raw_text.strip():
         hints.append("Extracted text is empty — classification may be unreliable.")
     if re.search(r"invoice", file_name, re.IGNORECASE):
@@ -58,12 +68,18 @@ def _build_heuristic_hints(file_name: str, raw_text: str) -> str:
         hints.append(f"Filename '{file_name}' suggests a payment document.")
     if re.search(r"purchase[\s_-]?order|^po[-_\s]?\d|po\.pdf", file_name, re.IGNORECASE):
         hints.append(f"Filename '{file_name}' suggests a purchase order document.")
+    if re.search(
+        r"grn[-_\s]?\d|goods[\s_-]?receipt|delivery[\s_-]?note|challan",
+        file_name,
+        re.IGNORECASE,
+    ):
+        hints.append(f"Filename '{file_name}' suggests a goods receipt note.")
 
     return "\n".join(hints) if hints else "No strong heuristic signals detected."
 
 
 class DocumentClassificationAgent:
-    """Classifies uploaded PDF documents into INVOICE, PAYMENT, PURCHASE_ORDER, or UNKNOWN.
+    """Classifies uploaded PDF documents into INVOICE, PAYMENT, PURCHASE_ORDER, GRN, or UNKNOWN.
 
     Mirrors EmailIntakeClassificationAgent with OpenRouter fallback chain,
     direct Gemini, and Groq (primary key, then Groq API 2 key).
