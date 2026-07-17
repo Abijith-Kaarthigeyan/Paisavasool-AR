@@ -215,14 +215,31 @@ class PoLinkService:
         }
 
     async def _refresh_po_status(self, po_id: UUID) -> PurchaseOrder:
-        """Set PARTIALLY_INVOICED when at least one invoice is linked."""
+        """Recompute PO status from linked invoice coverage of PO total.
+
+        OPEN when no invoices are linked; PARTIALLY_INVOICED when linked
+        totals are below the PO total; FULLY_INVOICED when linked totals
+        cover (or exceed) the PO total within 0.01 tolerance.
+        """
         purchase_order = await self.purchase_order_repository.get_by_id(po_id)
         if not purchase_order:
             return purchase_order
 
         linked_count = await self.purchase_order_repository.count_linked_invoices(po_id)
-        if linked_count >= 1 and purchase_order.status == "OPEN":
-            return await self.purchase_order_repository.update_status(
-                purchase_order, "PARTIALLY_INVOICED"
+        if linked_count == 0:
+            target_status = "OPEN"
+        else:
+            linked_sum = (
+                await self.purchase_order_repository.sum_linked_invoice_totals(po_id)
             )
-        return purchase_order
+            po_total = float(purchase_order.total_amount)
+            if linked_sum + 0.01 < po_total:
+                target_status = "PARTIALLY_INVOICED"
+            else:
+                target_status = "FULLY_INVOICED"
+
+        if purchase_order.status == target_status:
+            return purchase_order
+        return await self.purchase_order_repository.update_status(
+            purchase_order, target_status
+        )

@@ -260,9 +260,11 @@ async def test_list_purchase_orders_filters(seed_po_api_data):
 
     assert response.status_code == 200
     body = response.json()
-    po_numbers = {po["po_number"] for po in body["purchase_orders"]}
-    assert seed_po_api_data["po_open"].po_number in po_numbers
-    assert seed_po_api_data["po_linked"].po_number in po_numbers
+    po_by_number = {po["po_number"]: po for po in body["purchase_orders"]}
+    assert seed_po_api_data["po_open"].po_number in po_by_number
+    assert seed_po_api_data["po_linked"].po_number in po_by_number
+    assert po_by_number[seed_po_api_data["po_open"].po_number]["linked_invoice_count"] == 0
+    assert po_by_number[seed_po_api_data["po_linked"].po_number]["linked_invoice_count"] == 1
 
 
 @pytest.mark.asyncio
@@ -352,7 +354,7 @@ async def test_manual_link_invoice_success(seed_po_api_data):
     assert body["po_id"] == str(po_id)
     assert body["invoice_id"] == str(invoice_id)
     assert body["linked"] is True
-    assert body["po_status"] == "PARTIALLY_INVOICED"
+    assert body["po_status"] == "FULLY_INVOICED"
 
 
 @pytest.mark.asyncio

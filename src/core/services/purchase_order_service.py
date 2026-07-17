@@ -36,6 +36,13 @@ class PurchaseOrderService:
             offset=offset,
         )
 
+    async def get_linked_invoice_counts(
+        self, po_ids: list[UUID]
+    ) -> dict[UUID, int]:
+        return await self.purchase_order_repository.count_linked_invoices_by_po_ids(
+            po_ids
+        )
+
     async def get_purchase_order(self, po_id: UUID) -> PurchaseOrder:
         purchase_order = await self.purchase_order_repository.get_by_id(po_id)
         if not purchase_order:

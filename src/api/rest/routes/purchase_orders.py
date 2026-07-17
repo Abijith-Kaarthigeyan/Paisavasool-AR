@@ -46,9 +46,15 @@ async def list_purchase_orders(
         limit=limit,
         offset=offset,
     )
+    linked_counts = await purchase_order_service.get_linked_invoice_counts(
+        [po.id for po in purchase_orders]
+    )
     return PurchaseOrderListResponse(
         purchase_orders=[
-            PurchaseOrderResponse.model_validate(po) for po in purchase_orders
+            PurchaseOrderResponse.model_validate(po).model_copy(
+                update={"linked_invoice_count": linked_counts.get(po.id, 0)}
+            )
+            for po in purchase_orders
         ]
     )
 

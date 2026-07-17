@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -150,12 +150,35 @@ class PurchaseOrderRepository:
         return purchase_order
 
     async def count_linked_invoices(self, po_id: UUID) -> int:
+        counts = await self.count_linked_invoices_by_po_ids([po_id])
+        return counts.get(po_id, 0)
+
+    async def count_linked_invoices_by_po_ids(
+        self, po_ids: list[UUID]
+    ) -> dict[UUID, int]:
+        from src.data.models.postgres.invoice import Invoice
+
+        if not po_ids:
+            return {}
+
+        result = await self.db.execute(
+            select(Invoice.po_id, func.count(Invoice.id))
+            .where(
+                Invoice.po_id.in_(po_ids),
+                Invoice.is_deleted.is_(False),
+            )
+            .group_by(Invoice.po_id)
+        )
+        counts = {row[0]: int(row[1]) for row in result.all()}
+        return {po_id: counts.get(po_id, 0) for po_id in po_ids}
+
+    async def sum_linked_invoice_totals(self, po_id: UUID) -> float:
         from src.data.models.postgres.invoice import Invoice
 
         result = await self.db.execute(
-            select(Invoice.id).where(
+            select(func.coalesce(func.sum(Invoice.total_amount), 0.0)).where(
                 Invoice.po_id == po_id,
                 Invoice.is_deleted.is_(False),
             )
         )
-        return len(result.scalars().all())
+        return float(result.scalar_one())

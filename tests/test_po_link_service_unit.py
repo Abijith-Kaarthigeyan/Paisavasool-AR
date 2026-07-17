@@ -49,9 +49,10 @@ async def test_try_link_invoice_links_single_match():
     po_repo.db = MagicMock()
     po_repo.db.flush = AsyncMock()
     po_repo.get_by_id = AsyncMock(
-        return_value=SimpleNamespace(id=po_id, status="OPEN")
+        return_value=SimpleNamespace(id=po_id, status="OPEN", total_amount=1000.0)
     )
     po_repo.count_linked_invoices = AsyncMock(return_value=1)
+    po_repo.sum_linked_invoice_totals = AsyncMock(return_value=400.0)
     po_repo.update_status = AsyncMock(
         return_value=SimpleNamespace(id=po_id, status="PARTIALLY_INVOICED")
     )
@@ -67,8 +68,45 @@ async def test_try_link_invoice_links_single_match():
 
     assert result.po_id == po_id
     po_repo.db.flush.assert_awaited_once()
-    po_repo.update_status.assert_awaited_once()
+    po_repo.update_status.assert_awaited_once_with(
+        po_repo.get_by_id.return_value, "PARTIALLY_INVOICED"
+    )
     po_repo.find_by_po_number.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_try_link_invoice_sets_fully_invoiced_when_covered():
+    po_id = uuid4()
+    customer_id = uuid4()
+    po_repo = MagicMock()
+    po_repo.find_by_customer_and_po_number = AsyncMock(
+        return_value=[SimpleNamespace(id=po_id)]
+    )
+    po_repo.find_by_po_number = AsyncMock(return_value=[])
+    po_repo.db = MagicMock()
+    po_repo.db.flush = AsyncMock()
+    po_repo.get_by_id = AsyncMock(
+        return_value=SimpleNamespace(id=po_id, status="OPEN", total_amount=1000.0)
+    )
+    po_repo.count_linked_invoices = AsyncMock(return_value=1)
+    po_repo.sum_linked_invoice_totals = AsyncMock(return_value=1000.0)
+    po_repo.update_status = AsyncMock(
+        return_value=SimpleNamespace(id=po_id, status="FULLY_INVOICED")
+    )
+    service = PoLinkService(po_repo)
+    invoice = SimpleNamespace(
+        po_number="PO-1",
+        po_id=None,
+        invoice_number="INV-1",
+        customer_id=customer_id,
+    )
+
+    result = await service.try_link_invoice(invoice)
+
+    assert result.po_id == po_id
+    po_repo.update_status.assert_awaited_once_with(
+        po_repo.get_by_id.return_value, "FULLY_INVOICED"
+    )
 
 
 @pytest.mark.asyncio
@@ -84,9 +122,10 @@ async def test_try_link_invoice_falls_back_to_unique_po_number():
     po_repo.db = MagicMock()
     po_repo.db.flush = AsyncMock()
     po_repo.get_by_id = AsyncMock(
-        return_value=SimpleNamespace(id=po_id, status="OPEN")
+        return_value=SimpleNamespace(id=po_id, status="OPEN", total_amount=1000.0)
     )
     po_repo.count_linked_invoices = AsyncMock(return_value=1)
+    po_repo.sum_linked_invoice_totals = AsyncMock(return_value=400.0)
     po_repo.update_status = AsyncMock(
         return_value=SimpleNamespace(id=po_id, status="PARTIALLY_INVOICED")
     )
@@ -134,11 +173,12 @@ async def test_link_invoices_for_po_links_unlinked_invoices():
     po_repo.db = MagicMock()
     po_repo.db.flush = AsyncMock()
     po_repo.get_by_id = AsyncMock(
-        return_value=SimpleNamespace(id=po_id, status="OPEN")
+        return_value=SimpleNamespace(id=po_id, status="OPEN", total_amount=1000.0)
     )
     po_repo.count_linked_invoices = AsyncMock(return_value=2)
+    po_repo.sum_linked_invoice_totals = AsyncMock(return_value=1000.0)
     po_repo.update_status = AsyncMock(
-        return_value=SimpleNamespace(id=po_id, status="PARTIALLY_INVOICED")
+        return_value=SimpleNamespace(id=po_id, status="FULLY_INVOICED")
     )
     invoice_repo = MagicMock()
     inv1 = SimpleNamespace(po_id=None)
@@ -160,8 +200,27 @@ async def test_link_invoices_for_po_links_unlinked_invoices():
     assert inv1.po_id == po_id
     assert inv2.po_id == po_id
     po_repo.db.flush.assert_awaited_once()
-    po_repo.update_status.assert_awaited_once()
+    po_repo.update_status.assert_awaited_once_with(
+        po_repo.get_by_id.return_value, "FULLY_INVOICED"
+    )
     invoice_repo.find_unlinked_by_po_number.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_refresh_po_status_noop_when_already_correct():
+    po_id = uuid4()
+    po = SimpleNamespace(id=po_id, status="PARTIALLY_INVOICED", total_amount=1000.0)
+    po_repo = MagicMock()
+    po_repo.get_by_id = AsyncMock(return_value=po)
+    po_repo.count_linked_invoices = AsyncMock(return_value=1)
+    po_repo.sum_linked_invoice_totals = AsyncMock(return_value=400.0)
+    po_repo.update_status = AsyncMock()
+    service = PoLinkService(po_repo)
+
+    result = await service._refresh_po_status(po_id)
+
+    assert result is po
+    po_repo.update_status.assert_not_called()
 
 
 @pytest.mark.asyncio

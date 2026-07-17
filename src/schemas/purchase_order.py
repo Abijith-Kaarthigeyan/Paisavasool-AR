@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from src.schemas.customer import CustomerResponse
 from src.schemas.invoice import InvoiceItemBase, SupportedCurrency
 
-PurchaseOrderStatus = Literal["OPEN", "PARTIALLY_INVOICED", "CLOSED"]
+PurchaseOrderStatus = Literal["OPEN", "PARTIALLY_INVOICED", "FULLY_INVOICED"]
 
 
 class PurchaseOrderItemResponse(InvoiceItemBase):
@@ -44,6 +44,7 @@ class PurchaseOrderResponse(BaseModel):
     tax_amount: float
     total_amount: float
     status: PurchaseOrderStatus
+    linked_invoice_count: int = 0
     batch_id: UUID | None = None
     created_at: datetime
     updated_at: datetime
