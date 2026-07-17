@@ -30,6 +30,21 @@ class GrnService:
             )
         return grn
 
+    async def list_grns(
+        self,
+        *,
+        status: str | None = None,
+        search: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[GoodsReceiptNote]:
+        return await self.grn_repository.list_grns(
+            status=status,
+            search=search,
+            limit=limit,
+            offset=offset,
+        )
+
     async def list_by_po_id(self, po_id: UUID) -> list[GoodsReceiptNote]:
         if self.purchase_order_repository is not None:
             purchase_order = await self.purchase_order_repository.get_by_id(po_id)

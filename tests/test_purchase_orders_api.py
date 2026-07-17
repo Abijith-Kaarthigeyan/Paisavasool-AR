@@ -265,6 +265,8 @@ async def test_list_purchase_orders_filters(seed_po_api_data):
     assert seed_po_api_data["po_linked"].po_number in po_by_number
     assert po_by_number[seed_po_api_data["po_open"].po_number]["linked_invoice_count"] == 0
     assert po_by_number[seed_po_api_data["po_linked"].po_number]["linked_invoice_count"] == 1
+    assert po_by_number[seed_po_api_data["po_open"].po_number]["linked_grn_count"] == 0
+    assert po_by_number[seed_po_api_data["po_linked"].po_number]["linked_grn_count"] == 0
 
 
 @pytest.mark.asyncio

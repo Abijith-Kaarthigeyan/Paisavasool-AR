@@ -176,6 +176,25 @@ class PurchaseOrderRepository:
         counts = {row[0]: int(row[1]) for row in result.all()}
         return {po_id: counts.get(po_id, 0) for po_id in po_ids}
 
+    async def count_linked_grns_by_po_ids(
+        self, po_ids: list[UUID]
+    ) -> dict[UUID, int]:
+        from src.data.models.postgres.goods_receipt_note import GoodsReceiptNote
+
+        if not po_ids:
+            return {}
+
+        result = await self.db.execute(
+            select(GoodsReceiptNote.po_id, func.count(GoodsReceiptNote.id))
+            .where(
+                GoodsReceiptNote.po_id.in_(po_ids),
+                GoodsReceiptNote.is_deleted.is_(False),
+            )
+            .group_by(GoodsReceiptNote.po_id)
+        )
+        counts = {row[0]: int(row[1]) for row in result.all()}
+        return {po_id: counts.get(po_id, 0) for po_id in po_ids}
+
     async def sum_linked_invoice_totals(self, po_id: UUID) -> float:
         from src.data.models.postgres.invoice import Invoice
 

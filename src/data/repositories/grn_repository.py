@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -38,6 +38,37 @@ class GrnRepository:
         result = await self.db.execute(query)
         return list(result.scalars().all())
 
+    async def list_grns(
+        self,
+        *,
+        status: str | None = None,
+        search: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[GoodsReceiptNote]:
+        query = (
+            select(GoodsReceiptNote)
+            .options(selectinload(GoodsReceiptNote.items))
+            .where(GoodsReceiptNote.is_deleted.is_(False))
+        )
+        if status:
+            query = query.where(GoodsReceiptNote.status == status)
+        if search and search.strip():
+            term = f"%{search.strip()}%"
+            query = query.where(
+                or_(
+                    GoodsReceiptNote.grn_number.ilike(term),
+                    GoodsReceiptNote.po_number.ilike(term),
+                )
+            )
+        query = (
+            query.order_by(GoodsReceiptNote.created_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        result = await self.db.execute(query)
+        return list(result.scalars().unique().all())
+
     async def list_by_po_id(self, po_id: UUID) -> list[GoodsReceiptNote]:
         result = await self.db.execute(
             select(GoodsReceiptNote)
@@ -49,6 +80,21 @@ class GrnRepository:
             .order_by(GoodsReceiptNote.created_at.desc())
         )
         return list(result.scalars().all())
+
+    async def count_linked_by_po_ids(self, po_ids: list[UUID]) -> dict[UUID, int]:
+        if not po_ids:
+            return {}
+
+        result = await self.db.execute(
+            select(GoodsReceiptNote.po_id, func.count(GoodsReceiptNote.id))
+            .where(
+                GoodsReceiptNote.po_id.in_(po_ids),
+                GoodsReceiptNote.is_deleted.is_(False),
+            )
+            .group_by(GoodsReceiptNote.po_id)
+        )
+        counts = {row[0]: int(row[1]) for row in result.all()}
+        return {po_id: counts.get(po_id, 0) for po_id in po_ids}
 
     async def create_grn(
         self,

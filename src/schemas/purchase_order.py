@@ -45,6 +45,7 @@ class PurchaseOrderResponse(BaseModel):
     total_amount: float
     status: PurchaseOrderStatus
     linked_invoice_count: int = 0
+    linked_grn_count: int = 0
     batch_id: UUID | None = None
     created_at: datetime
     updated_at: datetime
