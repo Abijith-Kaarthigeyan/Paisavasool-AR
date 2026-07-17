@@ -176,6 +176,11 @@ async def normalization_node(
     if updated.get("po_date"):
         updated["po_date"] = try_parse_date_string(updated["po_date"])
 
+    if updated.get("requested_delivery_date"):
+        updated["requested_delivery_date"] = try_parse_date_string(
+            updated["requested_delivery_date"]
+        )
+
     return {
         "normalized_po_number": updated["po_number"],
         "normalized_customer_name": updated["customer_name"],
@@ -298,6 +303,11 @@ async def po_creation_node(
 
     ext = state.extracted_po
     po_date = date.fromisoformat(ext["po_date"])
+    requested_delivery_date = (
+        date.fromisoformat(ext["requested_delivery_date"])
+        if ext.get("requested_delivery_date")
+        else None
+    )
 
     purchase_order = await po_service.create_purchase_order(
         po_number=state.normalized_po_number or ext["po_number"],
@@ -311,6 +321,7 @@ async def po_creation_node(
         source_file_path=config["configurable"].get("source_file_path"),
         source_file_name=config["configurable"].get("source_file_name")
         or state.file_name,
+        requested_delivery_date=requested_delivery_date,
     )
 
     await audit_service.log_action(

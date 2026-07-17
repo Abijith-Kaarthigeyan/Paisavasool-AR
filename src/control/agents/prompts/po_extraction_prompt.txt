@@ -8,9 +8,10 @@ Guidelines:
 1. **PO Number**: Extract the exact purchase order number (e.g., "PO-4521", "4521"). Do NOT prepend labels unless they are part of the identifier on the document.
 2. **Customer Name**: Identify the buyer/customer who issued the PO (the entity placing the order). Do NOT extract the vendor/supplier as the customer.
 3. **PO Date**: Extract the order date and format strictly as YYYY-MM-DD.
-4. **Currency**: Extract standard 3-letter currency code (e.g., "INR", "USD"). Default to "INR" when India-specific details like GST are present.
-5. **Amounts**: Extract numeric values as floats. Ignore currency symbols and OCR noise.
-6. **Line Items**: For each product/service:
+4. **Requested Delivery Date**: Extract if present on the document (labels such as Requested delivery date, Required delivery date, Tentative delivery date, Expected delivery date, Delivery by, or Required by). Format strictly as YYYY-MM-DD. Use null when the document has no such date — do not invent or calculate it from the PO date.
+5. **Currency**: Extract standard 3-letter currency code (e.g., "INR", "USD"). Default to "INR" when India-specific details like GST are present.
+6. **Amounts**: Extract numeric values as floats. Ignore currency symbols and OCR noise.
+7. **Line Items**: For each product/service:
    - Extract "description", "quantity", "unit_price", and "amount".
    - Do NOT treat contact lines, emails, or phone numbers as line items.
-7. **Mathematical Integrity**: Verify item amounts, subtotal, tax, and total are consistent. Prefer values that maintain balance when OCR differs slightly.
+8. **Mathematical Integrity**: Verify item amounts, subtotal, tax, and total are consistent. Prefer values that maintain balance when OCR differs slightly.

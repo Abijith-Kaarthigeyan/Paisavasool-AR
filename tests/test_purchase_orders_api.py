@@ -144,6 +144,7 @@ async def seed_po_api_data(db_session: AsyncSession):
         po_number=f"PO-OPEN-{uuid4().hex[:6]}",
         customer_id=cust_a.id,
         po_date=date.today(),
+        requested_delivery_date=date.today(),
         currency="INR",
         subtotal_amount=5000.0,
         tax_amount=0.0,
@@ -304,6 +305,7 @@ async def test_get_purchase_order_detail(seed_po_api_data):
     assert body["customer"]["customer_name"] == "PO API CLIENT A"
     assert body["has_source_pdf"] is False
     assert "source_file_path" not in body
+    assert body["requested_delivery_date"] == str(seed_po_api_data["po_open"].requested_delivery_date)
 
 
 @pytest.mark.asyncio

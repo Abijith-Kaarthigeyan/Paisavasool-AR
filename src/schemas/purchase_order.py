@@ -23,6 +23,7 @@ class ExtractedPurchaseOrderSchema(BaseModel):
     po_number: str
     customer_name: str
     po_date: str
+    requested_delivery_date: str | None = None
     currency: SupportedCurrency = "INR"
     subtotal_amount: float
     tax_amount: float
@@ -39,6 +40,7 @@ class PurchaseOrderResponse(BaseModel):
     customer_id: UUID
     customer: CustomerResponse | None = None
     po_date: date
+    requested_delivery_date: date | None = None
     currency: SupportedCurrency
     subtotal_amount: float
     tax_amount: float
@@ -70,6 +72,7 @@ class PurchaseOrderSummary(BaseModel):
     id: UUID
     po_number: str
     po_date: date
+    requested_delivery_date: date | None = None
     currency: SupportedCurrency
     total_amount: float
     status: PurchaseOrderStatus

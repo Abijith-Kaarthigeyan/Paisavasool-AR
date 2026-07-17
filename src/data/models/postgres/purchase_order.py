@@ -16,6 +16,7 @@ class PurchaseOrder(Base):
         ForeignKey(f"{AR_SCHEMA}.customers.id"), nullable=False, index=True
     )
     po_date: Mapped[date] = mapped_column(Date, nullable=False)
+    requested_delivery_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     currency: Mapped[str] = mapped_column(String(10), default="INR", nullable=False)
     subtotal_amount: Mapped[float] = mapped_column(Numeric(15, 2), nullable=False)
     tax_amount: Mapped[float] = mapped_column(

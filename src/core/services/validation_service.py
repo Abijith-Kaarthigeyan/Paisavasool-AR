@@ -138,7 +138,15 @@ class ValidationService:
                     raise ValidationException(f"Invalid date format: {d}") from err
             raise ValidationException(f"Invalid date type: {type(d)}")
 
-        parse_date(po_date_val)
+        po_date = parse_date(po_date_val)
+
+        requested_delivery_date_val = po_data.get("requested_delivery_date")
+        if requested_delivery_date_val:
+            requested_delivery_date = parse_date(requested_delivery_date_val)
+            if requested_delivery_date < po_date:
+                raise ValidationException(
+                    "Requested delivery date cannot be before the PO date."
+                )
 
         total_amount = float(po_data.get("total_amount", 0.0))
         subtotal_amount = float(po_data.get("subtotal_amount", 0.0))

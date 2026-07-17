@@ -69,11 +69,13 @@ class PurchaseOrderRepository:
         status: str = "OPEN",
         source_file_path: str | None = None,
         source_file_name: str | None = None,
+        requested_delivery_date=None,
     ) -> PurchaseOrder:
         purchase_order = PurchaseOrder(
             po_number=po_number,
             customer_id=customer_id,
             po_date=po_date,
+            requested_delivery_date=requested_delivery_date,
             currency=currency,
             subtotal_amount=subtotal_amount,
             tax_amount=tax_amount,

@@ -30,6 +30,7 @@ class PurchaseOrderCreationService:
         status: str = "OPEN",
         source_file_path: str | None = None,
         source_file_name: str | None = None,
+        requested_delivery_date: date | None = None,
     ) -> PurchaseOrder:
         """Creates a purchase order and backfills invoice links when configured."""
         logger.info(
@@ -47,6 +48,7 @@ class PurchaseOrderCreationService:
             status=status,
             source_file_path=source_file_path,
             source_file_name=source_file_name,
+            requested_delivery_date=requested_delivery_date,
         )
 
         if self.po_link_service is not None:
