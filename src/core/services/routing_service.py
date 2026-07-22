@@ -1,15 +1,28 @@
-from datetime import UTC, datetime
-from typing import Literal
+from datetime import UTC, date, datetime
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.exceptions.business_exceptions import (
+    BusinessException,
+    PromiseValidationException,
+)
 from src.core.services.audit_service import AuditService
+from src.core.services.collection_activity_service import CollectionActivityService
+from src.core.services.normalization_service import NormalizationService
 from src.core.services.payment_matching_trigger_service import (
     PaymentMatchingTriggerService,
 )
+from src.core.services.payment_promise_service import PaymentPromiseService
 from src.core.services.payment_upload_service import PaymentUploadService
 from src.data.models.postgres.email_intake import EmailIntake
+from src.data.repositories.collection_activity_repository import (
+    CollectionActivityRepository,
+)
+from src.data.repositories.collection_case_repository import CollectionCaseRepository
+from src.data.repositories.invoice_repository import InvoiceRepository
+from src.data.repositories.payment_promise_repository import PaymentPromiseRepository
 from src.data.repositories.payment_upload_repository import PaymentUploadRepository
 from src.handlers.http_clients.dispute_service.dispute_service_client import (
     DisputeServiceClient,
@@ -29,6 +42,9 @@ class RoutingService:
         payment_upload_service: PaymentUploadService,
         dispute_service_client: DisputeServiceClient,
         audit_service: AuditService,
+        invoice_repository: InvoiceRepository | None = None,
+        case_repository: CollectionCaseRepository | None = None,
+        promise_service: PaymentPromiseService | None = None,
     ) -> None:
         """Initializes the routing service.
 
@@ -36,15 +52,21 @@ class RoutingService:
             payment_upload_service: AR payment upload processing workflow.
             dispute_service_client: Dispute service REST client.
             audit_service: Event auditing system.
+            invoice_repository: Invoice lookup for promise routing.
+            case_repository: Collection case lookup for promise routing.
+            promise_service: Payment promise creation service.
         """
         self.payment_upload_service = payment_upload_service
         self.dispute_service_client = dispute_service_client
         self.audit_service = audit_service
+        self.invoice_repository = invoice_repository
+        self.case_repository = case_repository
+        self.promise_service = promise_service
 
     def bind_transaction_context(
         self, db: AsyncSession, audit_service: AuditService
     ) -> None:
-        """Rebinds payment upload dependencies to an active database session."""
+        """Rebinds payment upload and promise dependencies to an active database session."""
         payment_upload_repo = PaymentUploadRepository(db)
         trigger_service = PaymentMatchingTriggerService(
             payment_upload_repository=payment_upload_repo,
@@ -56,6 +78,16 @@ class RoutingService:
             audit_service=audit_service,
         )
         self.audit_service = audit_service
+        self.invoice_repository = InvoiceRepository(db)
+        case_repo = CollectionCaseRepository(db)
+        self.case_repository = case_repo
+        activity_service = CollectionActivityService(CollectionActivityRepository(db))
+        self.promise_service = PaymentPromiseService(
+            promise_repo=PaymentPromiseRepository(db),
+            case_repo=case_repo,
+            activity_service=activity_service,
+            audit_service=audit_service,
+        )
 
     async def route_email(
         self,
@@ -108,6 +140,10 @@ class RoutingService:
             await self._route_dispute_email(
                 intake, confidence, attachments, user_id=SYSTEM_USER_ID
             )
+        elif classification == "PROMISE":
+            await self._route_promise_email(
+                intake, confidence, performed_by=SYSTEM_USER_ID
+            )
         else:  # OTHER
             metrics_manager.increment("other_emails_total")
             intake.routing_status = "MANUAL_REVIEW"
@@ -124,18 +160,20 @@ class RoutingService:
     async def route_email_manual(
         self,
         intake: EmailIntake,
-        classification: Literal["PAYMENT", "DISPUTE"],
+        classification: Literal["PAYMENT", "DISPUTE", "PROMISE"],
         attachments: list[EmailAttachmentDTO] | None = None,
         *,
         user_id: UUID,
+        promise_overrides: dict[str, Any] | None = None,
     ) -> None:
         """Routes a manual-review email, bypassing the confidence threshold gate.
 
         Args:
             intake: The persistent EmailIntake database model.
-            classification: Associate-selected category (PAYMENT or DISPUTE).
+            classification: Associate-selected category (PAYMENT, DISPUTE, or PROMISE).
             attachments: PDF attachments re-fetched from Gmail for dispute routing.
             user_id: The associate's user ID for audit and upload attribution.
+            promise_overrides: Optional invoice/date/amount overrides for PROMISE.
         """
         confidence = intake.confidence or 0.0
         logger.info(
@@ -149,9 +187,17 @@ class RoutingService:
             await self._route_payment_email(
                 intake, confidence, uploaded_by=user_id, manual=True
             )
-        else:
+        elif classification == "DISPUTE":
             await self._route_dispute_email(
                 intake, confidence, attachments, user_id=user_id, manual=True
+            )
+        else:
+            await self._route_promise_email(
+                intake,
+                confidence,
+                performed_by=user_id,
+                manual=True,
+                overrides=promise_overrides,
             )
 
     async def _route_payment_email(
@@ -258,3 +304,197 @@ class RoutingService:
             intake.error_message = f"Dispute routing failed: {str(e)}"
             metrics_manager.increment("classification_failures_total")
             raise e
+
+    async def _route_promise_email(
+        self,
+        intake: EmailIntake,
+        confidence: float,
+        *,
+        performed_by: UUID,
+        manual: bool = False,
+        overrides: dict[str, Any] | None = None,
+    ) -> None:
+        """Routes a promise-classified email to payment promise creation."""
+        metrics_manager.increment("promise_emails_total")
+
+        if (
+            self.invoice_repository is None
+            or self.case_repository is None
+            or self.promise_service is None
+        ):
+            logger.error("Promise routing dependencies are not bound.")
+            intake.routing_status = "MANUAL_REVIEW"
+            intake.error_message = "Promise routing dependencies unavailable."
+            metrics_manager.increment("manual_review_queue_total")
+            return
+
+        extraction = dict(intake.extraction or {})
+        if overrides:
+            if overrides.get("invoice_number") is not None:
+                extraction["invoice_number"] = overrides["invoice_number"]
+            if overrides.get("promised_date") is not None:
+                promised_date_override = overrides["promised_date"]
+                extraction["promised_date"] = (
+                    promised_date_override.isoformat()
+                    if isinstance(promised_date_override, date)
+                    else str(promised_date_override)
+                )
+            if "promised_amount" in overrides:
+                extraction["promised_amount"] = overrides["promised_amount"]
+            intake.extraction = extraction
+
+        invoice_number_raw = extraction.get("invoice_number")
+        promised_date_raw = extraction.get("promised_date")
+        promised_amount_raw = extraction.get("promised_amount")
+
+        if not invoice_number_raw or not promised_date_raw:
+            reason = "Missing invoice_number or promised_date for PROMISE routing."
+            logger.info("%s intake_id=%s", reason, intake.id)
+            await self._fail_or_review_promise(intake, reason, performed_by, manual)
+            return
+
+        try:
+            promised_date = (
+                promised_date_raw
+                if isinstance(promised_date_raw, date)
+                else date.fromisoformat(str(promised_date_raw)[:10])
+            )
+        except (TypeError, ValueError):
+            reason = f"Invalid promised_date value: {promised_date_raw}"
+            logger.info("%s intake_id=%s", reason, intake.id)
+            await self._fail_or_review_promise(intake, reason, performed_by, manual)
+            return
+
+        promised_amount: float | None = None
+        if promised_amount_raw is not None and promised_amount_raw != "":
+            try:
+                promised_amount = float(promised_amount_raw)
+            except (TypeError, ValueError):
+                reason = f"Invalid promised_amount value: {promised_amount_raw}"
+                logger.info("%s intake_id=%s", reason, intake.id)
+                await self._fail_or_review_promise(intake, reason, performed_by, manual)
+                return
+
+        normalized_invoice = NormalizationService.normalize_invoice_number(
+            str(invoice_number_raw)
+        )
+        invoice = await self.invoice_repository.get_by_number(normalized_invoice)
+        if not invoice:
+            reason = f"Invoice not found for number {normalized_invoice}."
+            logger.info("%s intake_id=%s", reason, intake.id)
+            await self._fail_or_review_promise(intake, reason, performed_by, manual)
+            return
+
+        collection_case = await self.case_repository.get_active_by_invoice_id(
+            invoice.id
+        )
+        if not collection_case:
+            reason = f"No active collection case for invoice {normalized_invoice}."
+            logger.info("%s intake_id=%s", reason, intake.id)
+            await self._fail_or_review_promise(intake, reason, performed_by, manual)
+            return
+
+        # collection_activities.performed_by FKs to auth.users — system UUID is not a user.
+        # Auto email creates leave performer null; manual review uses the associate.
+        promise_actor = performed_by if manual else None
+
+        try:
+            promise = await self.promise_service.create_promise(
+                collection_case_id=collection_case.id,
+                promised_amount=promised_amount,
+                promised_date=promised_date,
+                today=datetime.now().date(),
+                performed_by=promise_actor,
+                notes=(
+                    f"Promise created from customer email for amount "
+                    f"{promised_amount if promised_amount is not None else 'outstanding'} "
+                    f"by date {promised_date} (email intake {intake.id})."
+                ),
+                source_metadata={
+                    "source": "email_intake",
+                    "email_intake_id": str(intake.id),
+                    "manual": manual,
+                },
+            )
+        except PromiseValidationException as e:
+            reason = str(e)
+            logger.info(
+                "Promise validation failed for intake %s: %s", intake.id, reason
+            )
+            await self._fail_or_review_promise(intake, reason, performed_by, manual)
+            return
+        except Exception as e:
+            logger.error("Failed to create promise from email: %s", str(e))
+            if self.case_repository is not None:
+                await self.case_repository.rollback()
+            if manual:
+                intake.routing_status = "FAILED"
+                intake.error_message = f"Promise routing failed: {str(e)}"
+                metrics_manager.increment("classification_failures_total")
+                raise
+            await self._send_promise_to_manual_review(
+                intake, f"Promise creation failed: {e}", performed_by
+            )
+            return
+
+        intake.payment_promise_id = promise.id
+        intake.error_message = None
+        if manual:
+            intake.routing_status = "MANUAL_ROUTED"
+        else:
+            intake.routing_status = (
+                "LOW_CONFIDENCE_ROUTED" if confidence < 90.0 else "AUTO_ROUTED"
+            )
+
+        await self.audit_service.log_event(
+            action="EMAIL_ROUTED_TO_PROMISE",
+            entity_type="EmailIntake",
+            entity_id=intake.id,
+            user_id=performed_by,
+            metadata={
+                "confidence": confidence,
+                "payment_promise_id": str(promise.id),
+                "collection_case_id": str(collection_case.id),
+                "invoice_number": normalized_invoice,
+                "promised_date": str(promised_date),
+                "manual": manual,
+            },
+        )
+
+        if not manual and confidence >= 80.0 and confidence < 90.0:
+            metrics_manager.increment("low_confidence_classifications_total")
+
+        logger.info(
+            "Successfully routed PROMISE email to Payment Promise ID: %s",
+            promise.id,
+        )
+
+    async def _fail_or_review_promise(
+        self,
+        intake: EmailIntake,
+        reason: str,
+        user_id: UUID,
+        manual: bool,
+    ) -> None:
+        """On auto-route, queue for review; on manual route, raise for the associate."""
+        if manual:
+            raise BusinessException(reason, status_code=400)
+        await self._send_promise_to_manual_review(intake, reason, user_id)
+
+    async def _send_promise_to_manual_review(
+        self,
+        intake: EmailIntake,
+        reason: str,
+        user_id: UUID,
+    ) -> None:
+        """Marks a PROMISE email for manual review when auto-create cannot proceed."""
+        intake.routing_status = "MANUAL_REVIEW"
+        intake.error_message = reason
+        metrics_manager.increment("manual_review_queue_total")
+        await self.audit_service.log_event(
+            action="EMAIL_PROMISE_MANUAL_REVIEW",
+            entity_type="EmailIntake",
+            entity_id=intake.id,
+            user_id=user_id,
+            metadata={"reason": reason, "extraction": intake.extraction},
+        )

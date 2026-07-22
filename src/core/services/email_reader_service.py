@@ -79,12 +79,20 @@ class EmailReaderService:
         if creds and creds.expired and creds.refresh_token:
             try:
                 creds.refresh(Request())
-                if token_path:
-                    # Cache updated credentials locally
-                    with open(token_path, "w") as token_file:
-                        token_file.write(creds.to_json())
             except Exception as e:
                 logger.error("Failed to refresh Gmail API credentials: %s", e)
+            else:
+                # Persist separately so a write failure does not discard a successful refresh.
+                if token_path:
+                    try:
+                        with open(token_path, "w") as token_file:
+                            token_file.write(creds.to_json())
+                    except Exception as e:
+                        logger.warning(
+                            "Refreshed Gmail credentials but failed to persist token to %s: %s",
+                            token_path,
+                            e,
+                        )
 
         if not creds or not creds.valid:
             logger.error(

@@ -17,12 +17,14 @@ class EmailIntake(Base):
         email_subject: Subject line of the email.
         email_body: Body content of the email.
         raw_content: Normalized string content used for classification.
-        classification: Classification result (PAYMENT, DISPUTE, OTHER).
+        classification: Classification result (PAYMENT, DISPUTE, PROMISE, OTHER).
         confidence: Classification confidence score (0.0 to 100.0).
         reasoning: JSON array detailing the reasoning behind the classification.
         routing_status: Current routing status (PENDING, AUTO_ROUTED, LOW_CONFIDENCE_ROUTED, MANUAL_REVIEW, MANUAL_ROUTED, DISMISSED, FAILED).
         dispute_case_id: Resolved dispute case ID if routed to Dispute Service.
         payment_upload_id: Resolved payment upload ID if routed to Payment upload workflow.
+        payment_promise_id: Resolved payment promise ID if routed to promise creation.
+        extraction: Structured extraction payload (e.g. PROMISE invoice/date/amount).
         error_message: Detailed error message if routing or classification failed.
         created_at: Audit timestamp for record creation.
         updated_at: Audit timestamp for record modification.
@@ -54,6 +56,8 @@ class EmailIntake(Base):
     )
     dispute_case_id: Mapped[UUID | None] = mapped_column(nullable=True)
     payment_upload_id: Mapped[UUID | None] = mapped_column(nullable=True)
+    payment_promise_id: Mapped[UUID | None] = mapped_column(nullable=True)
+    extraction: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(

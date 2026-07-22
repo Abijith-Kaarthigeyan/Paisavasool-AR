@@ -35,6 +35,8 @@ class PaymentPromiseService:
         promised_date: date,
         today: date,
         performed_by: UUID | None = None,
+        notes: str | None = None,
+        source_metadata: dict | None = None,
     ) -> PaymentPromise:
         """Create and validate a promise to pay commitment.
 
@@ -44,6 +46,8 @@ class PaymentPromiseService:
             promised_date: Promised payment date.
             today: Today's date for validation.
             performed_by: User ID of the performer.
+            notes: Optional activity notes override.
+            source_metadata: Optional extra audit metadata (e.g. email intake id).
 
         Returns:
             The created PaymentPromise.
@@ -97,22 +101,29 @@ class PaymentPromiseService:
         await self.case_repo.update_collection_case(case)
 
         # Log activities & audits
+        activity_notes = notes or (
+            f"Promise created for amount {promised_amount} by date {promised_date}."
+        )
         await self.activity_service.create_activity(
             collection_case_id=collection_case_id,
             activity_type="PROMISE_CREATED",
-            notes=f"Promise created for amount {promised_amount} by date {promised_date}.",
+            notes=activity_notes,
             performed_by=performed_by,
         )
+
+        audit_metadata: dict = {
+            "promised_amount": promised_amount,
+            "promised_date": str(promised_date),
+        }
+        if source_metadata:
+            audit_metadata.update(source_metadata)
 
         await self.audit_service.log_event(
             action="PROMISE_CREATED",
             entity_type="CollectionCase",
             entity_id=collection_case_id,
             user_id=performed_by or UUID("00000000-0000-0000-0000-000000000001"),
-            metadata={
-                "promised_amount": promised_amount,
-                "promised_date": str(promised_date),
-            },
+            metadata=audit_metadata,
         )
 
         return promise

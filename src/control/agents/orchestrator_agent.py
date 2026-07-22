@@ -259,7 +259,9 @@ class PaymentMatchingWorkflow:
                     openai_api_key=groq_key,
                     model=settings.GROQ_MODEL_NAME,
                     temperature=0.0,
-                ).with_structured_output(ExtractionOutput)
+                ).with_structured_output(
+                    ExtractionOutput, method="function_calling"
+                )
                 extraction = await llm.ainvoke(prompt)
                 logger.info("%s payment extraction succeeded.", groq_label)
                 return extraction

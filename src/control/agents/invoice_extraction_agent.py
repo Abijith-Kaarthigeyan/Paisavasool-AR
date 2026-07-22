@@ -406,7 +406,9 @@ async def ai_extraction_node(
                 max_tokens=1000,
                 temperature=0.0,
             )
-            structured_llm = llm.with_structured_output(ExtractedInvoiceSchema)
+            structured_llm = llm.with_structured_output(
+                ExtractedInvoiceSchema, method="function_calling"
+            )
             prompt = ChatPromptTemplate.from_template(EXTRACTION_PROMPT)
             chain = prompt | structured_llm
 

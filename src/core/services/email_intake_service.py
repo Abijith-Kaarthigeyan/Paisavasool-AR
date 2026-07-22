@@ -218,6 +218,15 @@ class EmailIntakeService:
                     intake.classification = classification.document_type
                     intake.confidence = classification.confidence
                     intake.reasoning = classification.model_dump()["reasoning"]
+                    intake.extraction = {
+                        "invoice_number": classification.invoice_number,
+                        "promised_date": (
+                            classification.promised_date.isoformat()
+                            if classification.promised_date
+                            else None
+                        ),
+                        "promised_amount": classification.promised_amount,
+                    }
 
                     await audit_service.log_event(
                         action="EMAIL_CLASSIFIED",
@@ -456,6 +465,21 @@ class EmailIntakeService:
                 entity_id=intake.id,
                 user_id=user_id,
                 metadata=metadata,
+            )
+        elif body.action == "ROUTE_PROMISE":
+            intake.classification = "PROMISE"
+            promise_overrides: dict = {}
+            if body.invoice_number is not None:
+                promise_overrides["invoice_number"] = body.invoice_number
+            if body.promised_date is not None:
+                promise_overrides["promised_date"] = body.promised_date
+            if body.promised_amount is not None:
+                promise_overrides["promised_amount"] = body.promised_amount
+            await self.routing_service.route_email_manual(
+                intake,
+                "PROMISE",
+                user_id=user_id,
+                promise_overrides=promise_overrides or None,
             )
         else:
             classification = "PAYMENT" if body.action == "ROUTE_PAYMENT" else "DISPUTE"

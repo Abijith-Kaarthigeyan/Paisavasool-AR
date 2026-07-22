@@ -316,11 +316,19 @@ class CollectionCaseRepository(SessionMixin):
         )
         esc_count = res_esc.scalar() or 0
 
-        # Broken Promises count
+        # Broken Promises count — match list_broken_promises: distinct
+        # non-closed cases that have at least one broken promise.
         res_broken = await self.db.execute(
-            select(func.count(PaymentPromise.id)).where(
+            select(func.count(func.distinct(CollectionCase.id)))
+            .join(
+                PaymentPromise,
+                PaymentPromise.collection_case_id == CollectionCase.id,
+            )
+            .where(
                 PaymentPromise.status == "BROKEN",
                 PaymentPromise.is_deleted.is_(False),
+                CollectionCase.status != "CLOSED",
+                CollectionCase.is_deleted.is_(False),
             )
         )
         broken_count = res_broken.scalar() or 0

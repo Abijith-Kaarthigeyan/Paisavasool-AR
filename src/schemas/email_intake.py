@@ -1,5 +1,5 @@
-from datetime import datetime
-from typing import Literal
+from datetime import date, datetime
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
@@ -53,7 +53,7 @@ class EmailIntakeDTO(BaseModel):
 class EmailIntakeResponseSchema(BaseModel):
     """Schema representing the structured classification response from the LLM agent."""
 
-    document_type: Literal["PAYMENT", "DISPUTE", "OTHER"] = Field(
+    document_type: Literal["PAYMENT", "DISPUTE", "PROMISE", "OTHER"] = Field(
         ..., description="Classified document/email category."
     )
     confidence: float = Field(
@@ -62,14 +62,37 @@ class EmailIntakeResponseSchema(BaseModel):
     reasoning: list[str] = Field(
         ..., description="List of reasoning bullet points explaining the decision."
     )
+    invoice_number: str | None = Field(
+        None,
+        description="Invoice number extracted for PROMISE emails; null otherwise.",
+    )
+    promised_date: date | None = Field(
+        None,
+        description="Promised payment date (ISO) for PROMISE emails; null otherwise.",
+    )
+    promised_amount: float | None = Field(
+        None,
+        description="Optional promised amount for PROMISE emails; null to use outstanding.",
+    )
 
 
 class EmailIntakeManualActionRequest(BaseModel):
     """Request body for associate manual review actions on an email intake."""
 
-    action: Literal["ROUTE_PAYMENT", "ROUTE_DISPUTE", "DISMISS"]
+    action: Literal["ROUTE_PAYMENT", "ROUTE_DISPUTE", "ROUTE_PROMISE", "DISMISS"]
     reason: str | None = Field(
         None, description="Optional notes for audit when dismissing."
+    )
+    invoice_number: str | None = Field(
+        None, description="Override invoice number when routing as PROMISE."
+    )
+    promised_date: date | None = Field(
+        None, description="Override promised date when routing as PROMISE."
+    )
+    promised_amount: float | None = Field(
+        None,
+        gt=0,
+        description="Override promised amount when routing as PROMISE.",
     )
 
 
@@ -99,6 +122,8 @@ class EmailIntakeDetailsResponse(BaseModel):
     routing_status: str
     dispute_case_id: UUID | None
     payment_upload_id: UUID | None
+    payment_promise_id: UUID | None = None
+    extraction: dict[str, Any] | None = None
     error_message: str | None
     created_at: datetime
     updated_at: datetime

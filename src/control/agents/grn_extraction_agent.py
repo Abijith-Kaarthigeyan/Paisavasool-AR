@@ -136,7 +136,9 @@ async def ai_extraction_node(
                 max_tokens=1000,
                 temperature=0.0,
             )
-            structured_llm = llm.with_structured_output(ExtractedGrnSchema)
+            structured_llm = llm.with_structured_output(
+                ExtractedGrnSchema, method="function_calling"
+            )
             prompt = ChatPromptTemplate.from_template(EXTRACTION_PROMPT)
             chain = prompt | structured_llm
             result = await chain.ainvoke({"grn_text": state.raw_text})

@@ -209,7 +209,7 @@ class DocumentClassificationAgent:
                     temperature=0.0,
                 )
                 structured_llm = llm.with_structured_output(
-                    DocumentClassificationSchema
+                    DocumentClassificationSchema, method="function_calling"
                 )
                 prompt = ChatPromptTemplate.from_template(self.system_prompt_template)
                 chain = prompt | structured_llm

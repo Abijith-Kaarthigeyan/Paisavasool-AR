@@ -31,6 +31,7 @@ from src.core.services.grn_service import GrnService
 from src.core.services.payment_matching_trigger_service import (
     PaymentMatchingTriggerService,
 )
+from src.core.services.payment_promise_service import PaymentPromiseService
 from src.core.services.payment_service import PaymentService
 from src.core.services.payment_upload_service import PaymentUploadService
 from src.core.services.po_link_service import PoLinkService
@@ -42,6 +43,9 @@ from src.data.clients.postgres_client import get_async_db
 from src.data.repositories.aging_snapshot_repository import AgingSnapshotRepository
 from src.data.repositories.audit_repository import AuditRepository
 from src.data.repositories.batch_repository import BatchRepository
+from src.data.repositories.collection_activity_repository import (
+    CollectionActivityRepository,
+)
 from src.data.repositories.collection_case_repository import CollectionCaseRepository
 from src.data.repositories.customer_credit_repository import CustomerCreditRepository
 from src.data.repositories.customer_repository import CustomerRepository
@@ -55,6 +59,7 @@ from src.data.repositories.matching_decision_repository import (
     MatchingDecisionRepository,
 )
 from src.data.repositories.payment_match_repository import PaymentMatchRepository
+from src.data.repositories.payment_promise_repository import PaymentPromiseRepository
 from src.data.repositories.payment_repository import PaymentRepository
 from src.data.repositories.payment_review_queue_repository import (
     PaymentReviewQueueRepository,
@@ -333,10 +338,21 @@ def build_email_intake_service(db: AsyncSession) -> EmailIntakeService:
     )
     agent = EmailIntakeClassificationAgent()
     client = DisputeServiceClient()
+    case_repo = CollectionCaseRepository(db)
+    activity_service = CollectionActivityService(CollectionActivityRepository(db))
+    promise_service = PaymentPromiseService(
+        promise_repo=PaymentPromiseRepository(db),
+        case_repo=case_repo,
+        activity_service=activity_service,
+        audit_service=audit_service,
+    )
     routing = RoutingService(
         payment_upload_service=upload_service,
         dispute_service_client=client,
         audit_service=audit_service,
+        invoice_repository=InvoiceRepository(db),
+        case_repository=case_repo,
+        promise_service=promise_service,
     )
     return EmailIntakeService(
         classification_agent=agent,

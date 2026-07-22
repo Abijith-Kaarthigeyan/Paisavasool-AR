@@ -15,7 +15,7 @@ PROMPTS_DIR = (
 
 
 class EmailIntakeClassificationAgent:
-    """Agent responsible for classifying incoming AR emails into PAYMENT, DISPUTE, or OTHER.
+    """Agent responsible for classifying incoming AR emails into PAYMENT, DISPUTE, PROMISE, or OTHER.
 
     Uses OpenRouter with Gemini 2.5 Flash as primary, fallbacking through DeepSeek and Qwen,
     then Direct Gemini, and finally Groq (primary key, then Groq API 2 key).
@@ -132,7 +132,9 @@ class EmailIntakeClassificationAgent:
                     max_tokens=800,
                     temperature=0.0,
                 )
-                structured_llm = llm.with_structured_output(EmailIntakeResponseSchema)
+                structured_llm = llm.with_structured_output(
+                    EmailIntakeResponseSchema, method="function_calling"
+                )
                 prompt = ChatPromptTemplate.from_template(self.system_prompt_template)
                 chain = prompt | structured_llm
 
