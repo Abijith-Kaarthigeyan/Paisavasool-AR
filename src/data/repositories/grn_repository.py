@@ -1,3 +1,4 @@
+from datetime import date
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
@@ -6,6 +7,15 @@ from sqlalchemy.orm import selectinload
 
 from src.data.models.postgres.goods_receipt_note import GoodsReceiptNote
 from src.data.models.postgres.goods_receipt_note_item import GoodsReceiptNoteItem
+from src.data.repositories.list_query import apply_allowlisted_sort, count_filtered
+
+GRN_SORT_COLUMNS = {
+    "grn_number": GoodsReceiptNote.grn_number,
+    "grn_date": GoodsReceiptNote.grn_date,
+    "po_number": GoodsReceiptNote.po_number,
+    "status": GoodsReceiptNote.status,
+    "created_at": GoodsReceiptNote.created_at,
+}
 
 
 class GrnRepository:
@@ -38,19 +48,15 @@ class GrnRepository:
         result = await self.db.execute(query)
         return list(result.scalars().all())
 
-    async def list_grns(
+    def _apply_list_filters(
         self,
+        query,
         *,
         status: str | None = None,
         search: str | None = None,
-        limit: int = 100,
-        offset: int = 0,
-    ) -> list[GoodsReceiptNote]:
-        query = (
-            select(GoodsReceiptNote)
-            .options(selectinload(GoodsReceiptNote.items))
-            .where(GoodsReceiptNote.is_deleted.is_(False))
-        )
+        grn_date_from: date | None = None,
+        grn_date_to: date | None = None,
+    ):
         if status:
             query = query.where(GoodsReceiptNote.status == status)
         if search and search.strip():
@@ -61,13 +67,47 @@ class GrnRepository:
                     GoodsReceiptNote.po_number.ilike(term),
                 )
             )
+        if grn_date_from:
+            query = query.where(GoodsReceiptNote.grn_date >= grn_date_from)
+        if grn_date_to:
+            query = query.where(GoodsReceiptNote.grn_date <= grn_date_to)
+        return query
+
+    async def list_grns(
+        self,
+        *,
+        status: str | None = None,
+        search: str | None = None,
+        grn_date_from: date | None = None,
+        grn_date_to: date | None = None,
+        sort_by: str | None = None,
+        sort_order: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list[GoodsReceiptNote], int]:
         query = (
-            query.order_by(GoodsReceiptNote.created_at.desc())
-            .limit(limit)
-            .offset(offset)
+            select(GoodsReceiptNote)
+            .options(selectinload(GoodsReceiptNote.items))
+            .where(GoodsReceiptNote.is_deleted.is_(False))
         )
+        query = self._apply_list_filters(
+            query,
+            status=status,
+            search=search,
+            grn_date_from=grn_date_from,
+            grn_date_to=grn_date_to,
+        )
+        total = await count_filtered(self.db, query)
+        query = apply_allowlisted_sort(
+            query,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            columns=GRN_SORT_COLUMNS,
+            default=GoodsReceiptNote.created_at,
+        )
+        query = query.limit(limit).offset(offset)
         result = await self.db.execute(query)
-        return list(result.scalars().unique().all())
+        return list(result.scalars().unique().all()), total
 
     async def list_by_po_id(self, po_id: UUID) -> list[GoodsReceiptNote]:
         result = await self.db.execute(

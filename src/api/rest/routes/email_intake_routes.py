@@ -1,6 +1,7 @@
+from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, Response
 
 from src.api.rest.dependencies import get_email_intake_service
 from src.core.security.dependencies import require_roles
@@ -18,8 +19,29 @@ router = APIRouter(prefix="/emails", tags=["Email Intake Management"])
 
 @router.get("/manual-review", response_model=list[EmailIntakeDetailsResponse])
 async def list_manual_review_emails(
+    response: Response,
     limit: int = 100,
     offset: int = 0,
+    search: str | None = Query(
+        None, description="Search by customer email or email subject"
+    ),
+    classification: str | None = Query(
+        None, description="Filter by classification result"
+    ),
+    created_at_from: datetime | None = Query(
+        None, description="Created-at range start"
+    ),
+    created_at_to: datetime | None = Query(None, description="Created-at range end"),
+    sort_by: str | None = Query(
+        None,
+        description=(
+            "Allowlisted sort column: created_at, customer_email, classification, "
+            "confidence"
+        ),
+    ),
+    sort_order: str | None = Query(
+        "desc", description="Sort direction: asc or desc (default desc)"
+    ),
     current_user: TokenPayload = Depends(require_roles([RoleName.FINANCE_ASSOCIATE])),
     email_intake_service: EmailIntakeService = Depends(get_email_intake_service),
 ) -> list[EmailIntakeDetailsResponse]:
@@ -27,7 +49,17 @@ async def list_manual_review_emails(
 
     Only accessible by FINANCE_ASSOCIATE role.
     """
-    items = await email_intake_service.list_manual_review(limit=limit, offset=offset)
+    items, total = await email_intake_service.list_manual_review(
+        search=search,
+        classification=classification,
+        created_at_from=created_at_from,
+        created_at_to=created_at_to,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        limit=limit,
+        offset=offset,
+    )
+    response.headers["X-Total-Count"] = str(total)
     return [EmailIntakeDetailsResponse.model_validate(item) for item in items]
 
 

@@ -57,6 +57,7 @@ class GoodsReceiptNoteResponse(BaseModel):
 
 class GoodsReceiptNoteListResponse(BaseModel):
     goods_receipt_notes: list[GoodsReceiptNoteResponse]
+    total: int = 0
 
 
 class LinkGrnPoRequest(BaseModel):

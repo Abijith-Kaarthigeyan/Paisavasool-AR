@@ -1,3 +1,4 @@
+from datetime import date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -39,6 +40,20 @@ async def list_purchase_orders(
     search: str | None = Query(
         None, description="Search by PO number or customer name"
     ),
+    po_date_from: date | None = Query(None, description="PO date range start"),
+    po_date_to: date | None = Query(None, description="PO date range end"),
+    total_amount_min: float | None = Query(None, description="Minimum total amount"),
+    total_amount_max: float | None = Query(None, description="Maximum total amount"),
+    sort_by: str | None = Query(
+        None,
+        description=(
+            "Allowlisted sort column: po_number, po_date, requested_delivery_date, "
+            "total_amount, status, created_at"
+        ),
+    ),
+    sort_order: str | None = Query(
+        "desc", description="Sort direction: asc or desc (default desc)"
+    ),
     limit: int = Query(100, ge=1, le=1000, description="Limit of results returned"),
     offset: int = Query(0, ge=0, description="Offset for pagination"),
     current_user: TokenPayload = Depends(
@@ -49,10 +64,16 @@ async def list_purchase_orders(
     purchase_order_service: PurchaseOrderService = Depends(get_purchase_order_service),
 ):
     """Retrieves a paginated list of purchase orders with optional filters."""
-    purchase_orders = await purchase_order_service.list_purchase_orders(
+    purchase_orders, total = await purchase_order_service.list_purchase_orders(
         customer_id=customer_id,
         status=status,
         search=search,
+        po_date_from=po_date_from,
+        po_date_to=po_date_to,
+        total_amount_min=total_amount_min,
+        total_amount_max=total_amount_max,
+        sort_by=sort_by,
+        sort_order=sort_order,
         limit=limit,
         offset=offset,
     )
@@ -68,7 +89,8 @@ async def list_purchase_orders(
                 }
             )
             for po in purchase_orders
-        ]
+        ],
+        total=total,
     )
 
 

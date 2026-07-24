@@ -1,7 +1,7 @@
 import re
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -9,6 +9,13 @@ from src.core.services.invoice_status_resolver import InvoiceStatusResolver
 from src.data.models.postgres.customer import Customer
 from src.data.models.postgres.customer_alias import CustomerAlias
 from src.data.models.postgres.invoice import Invoice
+from src.data.repositories.list_query import apply_allowlisted_sort, count_filtered
+
+CUSTOMER_SORT_COLUMNS = {
+    "customer_name": Customer.customer_name,
+    "customer_code": Customer.customer_code,
+    "created_at": Customer.created_at,
+}
 
 
 class CustomerRepository:
@@ -23,16 +30,52 @@ class CustomerRepository:
         )
         return result.scalar_one_or_none()
 
-    async def list_all(self, limit: int = 100, offset: int = 0) -> list[Customer]:
-        result = await self.db.execute(
+    def _apply_list_filters(
+        self,
+        query,
+        *,
+        search: str | None = None,
+    ):
+        if search and search.strip():
+            term = f"%{search.strip()}%"
+            query = query.where(
+                or_(
+                    Customer.customer_name.ilike(term),
+                    Customer.customer_code.ilike(term),
+                    Customer.email.ilike(term),
+                )
+            )
+        return query
+
+    async def list_all(
+        self,
+        *,
+        search: str | None = None,
+        sort_by: str | None = None,
+        sort_order: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list[Customer], int]:
+        query = (
             select(Customer)
             .options(selectinload(Customer.aliases))
             .where(Customer.is_deleted.is_(False))
-            .order_by(Customer.customer_name.asc())
-            .limit(limit)
-            .offset(offset)
         )
-        return list(result.scalars().all())
+        query = self._apply_list_filters(query, search=search)
+        total = await count_filtered(self.db, query)
+        # Default sort stays customer_name asc (existing behavior); an explicit
+        # sort_by without sort_order falls back to desc like other list endpoints.
+        effective_sort_order = sort_order or ("asc" if not sort_by else "desc")
+        query = apply_allowlisted_sort(
+            query,
+            sort_by=sort_by,
+            sort_order=effective_sort_order,
+            columns=CUSTOMER_SORT_COLUMNS,
+            default=Customer.customer_name,
+        )
+        query = query.limit(limit).offset(offset)
+        result = await self.db.execute(query)
+        return list(result.scalars().unique().all()), total
 
     async def get_by_code(self, customer_code: str) -> Customer | None:
         result = await self.db.execute(

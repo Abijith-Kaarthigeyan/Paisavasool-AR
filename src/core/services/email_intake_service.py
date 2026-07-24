@@ -419,13 +419,31 @@ class EmailIntakeService:
         except Exception as e:
             logger.error("Failed to mark Gmail message %s as read: %s", message_id, e)
 
-    async def list_manual_review(self, *, limit: int = 100, offset: int = 0) -> list:
+    async def list_manual_review(
+        self,
+        *,
+        search: str | None = None,
+        classification: str | None = None,
+        created_at_from=None,
+        created_at_to=None,
+        sort_by: str | None = None,
+        sort_order: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list, int]:
         if self.intake_repository is None:
             raise RuntimeError(
                 "EmailIntakeRepository is required for query operations."
             )
         return await self.intake_repository.list_manual_review(
-            limit=limit, offset=offset
+            search=search,
+            classification=classification,
+            created_at_from=created_at_from,
+            created_at_to=created_at_to,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            limit=limit,
+            offset=offset,
         )
 
     async def confirm_manual_action(

@@ -1,3 +1,4 @@
+from datetime import date
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
@@ -7,6 +8,16 @@ from sqlalchemy.orm import selectinload
 from src.data.models.postgres.customer import Customer
 from src.data.models.postgres.purchase_order import PurchaseOrder
 from src.data.models.postgres.purchase_order_item import PurchaseOrderItem
+from src.data.repositories.list_query import apply_allowlisted_sort, count_filtered
+
+PURCHASE_ORDER_SORT_COLUMNS = {
+    "po_number": PurchaseOrder.po_number,
+    "po_date": PurchaseOrder.po_date,
+    "requested_delivery_date": PurchaseOrder.requested_delivery_date,
+    "total_amount": PurchaseOrder.total_amount,
+    "status": PurchaseOrder.status,
+    "created_at": PurchaseOrder.created_at,
+}
 
 
 class PurchaseOrderRepository:
@@ -109,20 +120,18 @@ class PurchaseOrderRepository:
         await self.db.flush()
         return item
 
-    async def list_purchase_orders(
+    def _apply_list_filters(
         self,
+        query,
         *,
         customer_id: UUID | None = None,
         status: str | None = None,
         search: str | None = None,
-        limit: int = 100,
-        offset: int = 0,
-    ) -> list[PurchaseOrder]:
-        query = (
-            select(PurchaseOrder)
-            .options(selectinload(PurchaseOrder.customer))
-            .where(PurchaseOrder.is_deleted.is_(False))
-        )
+        po_date_from: date | None = None,
+        po_date_to: date | None = None,
+        total_amount_min: float | None = None,
+        total_amount_max: float | None = None,
+    ):
         if customer_id:
             query = query.where(PurchaseOrder.customer_id == customer_id)
         if status:
@@ -135,11 +144,57 @@ class PurchaseOrderRepository:
                     Customer.customer_name.ilike(term),
                 )
             )
+        if po_date_from:
+            query = query.where(PurchaseOrder.po_date >= po_date_from)
+        if po_date_to:
+            query = query.where(PurchaseOrder.po_date <= po_date_to)
+        if total_amount_min is not None:
+            query = query.where(PurchaseOrder.total_amount >= total_amount_min)
+        if total_amount_max is not None:
+            query = query.where(PurchaseOrder.total_amount <= total_amount_max)
+        return query
+
+    async def list_purchase_orders(
+        self,
+        *,
+        customer_id: UUID | None = None,
+        status: str | None = None,
+        search: str | None = None,
+        po_date_from: date | None = None,
+        po_date_to: date | None = None,
+        total_amount_min: float | None = None,
+        total_amount_max: float | None = None,
+        sort_by: str | None = None,
+        sort_order: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list[PurchaseOrder], int]:
         query = (
-            query.order_by(PurchaseOrder.created_at.desc()).limit(limit).offset(offset)
+            select(PurchaseOrder)
+            .options(selectinload(PurchaseOrder.customer))
+            .where(PurchaseOrder.is_deleted.is_(False))
         )
+        query = self._apply_list_filters(
+            query,
+            customer_id=customer_id,
+            status=status,
+            search=search,
+            po_date_from=po_date_from,
+            po_date_to=po_date_to,
+            total_amount_min=total_amount_min,
+            total_amount_max=total_amount_max,
+        )
+        total = await count_filtered(self.db, query)
+        query = apply_allowlisted_sort(
+            query,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            columns=PURCHASE_ORDER_SORT_COLUMNS,
+            default=PurchaseOrder.created_at,
+        )
+        query = query.limit(limit).offset(offset)
         result = await self.db.execute(query)
-        return list(result.scalars().unique().all())
+        return list(result.scalars().unique().all()), total
 
     async def get_items(self, po_id: UUID) -> list[PurchaseOrderItem]:
         result = await self.db.execute(

@@ -12,7 +12,7 @@ from src.core.services.grn_service import GrnService
 @pytest.mark.asyncio
 async def test_list_grns_forwards_filters():
     grn_repo = MagicMock()
-    expected = [SimpleNamespace(id=uuid4())]
+    expected = ([SimpleNamespace(id=uuid4())], 1)
     grn_repo.list_grns = AsyncMock(return_value=expected)
     service = GrnService(grn_repo)
 
@@ -27,6 +27,10 @@ async def test_list_grns_forwards_filters():
     grn_repo.list_grns.assert_awaited_once_with(
         status="UNLINKED",
         search="GRN-1",
+        grn_date_from=None,
+        grn_date_to=None,
+        sort_by=None,
+        sort_order=None,
         limit=50,
         offset=10,
     )

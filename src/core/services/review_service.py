@@ -126,19 +126,23 @@ class PaymentReviewService:
         reason: str | None = None,
         search: str | None = None,
         confidence: str | None = None,
-    ) -> list[PaymentReviewQueue]:
+        sort_by: str | None = None,
+        sort_order: str | None = None,
+    ) -> tuple[list[PaymentReviewQueue], int]:
         """Lists all payment review items with top 5 customer match suggestions."""
-        reviews = await self.payment_review_repository.list_all(
+        reviews, total = await self.payment_review_repository.list_all(
             limit=limit,
             offset=offset,
             status=status,
             reason=reason,
             search=search,
             confidence=confidence,
+            sort_by=sort_by,
+            sort_order=sort_order,
         )
         if self.customer_repository:
             # Query all active customers to rank using fuzzy logic
-            customers = await self.customer_repository.list_all(limit=1000)
+            customers, _ = await self.customer_repository.list_all(limit=1000)
 
             # Pre-normalize customer candidates for efficiency
             candidate_list = []
@@ -197,7 +201,7 @@ class PaymentReviewService:
         else:
             for r in reviews:
                 r.suggested_candidates = []
-        return reviews
+        return reviews, total
 
     async def list_review_filter_options(self) -> dict[str, list[str]]:
         """Returns distinct values used by payment review list filters."""

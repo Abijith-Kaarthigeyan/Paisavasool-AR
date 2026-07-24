@@ -1,3 +1,4 @@
+from datetime import date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -31,6 +32,28 @@ async def list_invoices(
     search: str | None = Query(
         None, description="Search by invoice number or customer name"
     ),
+    invoice_date_from: date | None = Query(None, description="Invoice date range start"),
+    invoice_date_to: date | None = Query(None, description="Invoice date range end"),
+    due_date_from: date | None = Query(None, description="Due date range start"),
+    due_date_to: date | None = Query(None, description="Due date range end"),
+    total_amount_min: float | None = Query(None, description="Minimum total amount"),
+    total_amount_max: float | None = Query(None, description="Maximum total amount"),
+    outstanding_amount_min: float | None = Query(
+        None, description="Minimum outstanding amount"
+    ),
+    outstanding_amount_max: float | None = Query(
+        None, description="Maximum outstanding amount"
+    ),
+    sort_by: str | None = Query(
+        None,
+        description=(
+            "Allowlisted sort column: invoice_number, invoice_date, due_date, "
+            "total_amount, outstanding_amount, status, created_at, current_version"
+        ),
+    ),
+    sort_order: str | None = Query(
+        "desc", description="Sort direction: asc or desc (default desc)"
+    ),
     limit: int = Query(100, ge=1, le=1000, description="Limit of results returned"),
     offset: int = Query(0, ge=0, description="Offset for pagination"),
     current_user: TokenPayload = Depends(
@@ -41,17 +64,26 @@ async def list_invoices(
     invoice_service: InvoiceService = Depends(get_invoice_service),
 ):
     """Retrieves a paginated list of invoices, with optional customer and status filters."""
-    invoices = await invoice_service.list_invoices(
+    invoices, total = await invoice_service.list_invoices(
         customer_id=customer_id,
         status=status,
         search=search,
+        invoice_date_from=invoice_date_from,
+        invoice_date_to=invoice_date_to,
+        due_date_from=due_date_from,
+        due_date_to=due_date_to,
+        total_amount_min=total_amount_min,
+        total_amount_max=total_amount_max,
+        outstanding_amount_min=outstanding_amount_min,
+        outstanding_amount_max=outstanding_amount_max,
+        sort_by=sort_by,
+        sort_order=sort_order,
         limit=limit,
         offset=offset,
     )
     return InvoiceListResponse(
-        invoices=[
-            _invoice_list_response(inv) for inv in invoices
-        ]
+        invoices=[_invoice_list_response(inv) for inv in invoices],
+        total=total,
     )
 
 

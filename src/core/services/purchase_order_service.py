@@ -29,13 +29,25 @@ class PurchaseOrderService:
         customer_id: UUID | None = None,
         status: str | None = None,
         search: str | None = None,
+        po_date_from=None,
+        po_date_to=None,
+        total_amount_min: float | None = None,
+        total_amount_max: float | None = None,
+        sort_by: str | None = None,
+        sort_order: str | None = None,
         limit: int = 100,
         offset: int = 0,
-    ) -> list[PurchaseOrder]:
+    ) -> tuple[list[PurchaseOrder], int]:
         return await self.purchase_order_repository.list_purchase_orders(
             customer_id=customer_id,
             status=status,
             search=search,
+            po_date_from=po_date_from,
+            po_date_to=po_date_to,
+            total_amount_min=total_amount_min,
+            total_amount_max=total_amount_max,
+            sort_by=sort_by,
+            sort_order=sort_order,
             limit=limit,
             offset=offset,
         )

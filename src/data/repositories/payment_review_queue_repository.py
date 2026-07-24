@@ -7,6 +7,14 @@ from sqlalchemy.orm import joinedload
 from src.data.models.postgres.customer import Customer
 from src.data.models.postgres.payment import Payment
 from src.data.models.postgres.payment_review_queue import PaymentReviewQueue
+from src.data.repositories.list_query import apply_allowlisted_sort, count_filtered
+
+PAYMENT_REVIEW_SORT_COLUMNS = {
+    "created_at": PaymentReviewQueue.created_at,
+    "confidence": PaymentReviewQueue.confidence,
+    "status": PaymentReviewQueue.status,
+    "review_reason": PaymentReviewQueue.review_reason,
+}
 
 
 class PaymentReviewQueueRepository:
@@ -140,7 +148,9 @@ class PaymentReviewQueueRepository:
         reason: str | None = None,
         search: str | None = None,
         confidence: str | None = None,
-    ) -> list[PaymentReviewQueue]:
+        sort_by: str | None = None,
+        sort_order: str | None = None,
+    ) -> tuple[list[PaymentReviewQueue], int]:
         """Lists payment reviews with optional filters, sorted by creation date descending."""
         query = select(PaymentReviewQueue).options(
             joinedload(PaymentReviewQueue.payment).joinedload(Payment.customer)
@@ -152,13 +162,17 @@ class PaymentReviewQueueRepository:
             search=search,
             confidence=confidence,
         )
-        query = (
-            query.order_by(PaymentReviewQueue.created_at.desc())
-            .limit(limit)
-            .offset(offset)
+        total = await count_filtered(self.db, query)
+        query = apply_allowlisted_sort(
+            query,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            columns=PAYMENT_REVIEW_SORT_COLUMNS,
+            default=PaymentReviewQueue.created_at,
         )
+        query = query.limit(limit).offset(offset)
         result = await self.db.execute(query)
-        return list(result.scalars().unique().all())
+        return list(result.scalars().unique().all()), total
 
     async def list_distinct_reasons(self) -> list[str]:
         """Returns distinct review reasons for filter dropdowns."""

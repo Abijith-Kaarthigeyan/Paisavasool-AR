@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from src.api.rest.dependencies import get_payment_review_service, get_payment_service
 from src.core.exceptions.business_exceptions import ValidationException
@@ -38,6 +38,7 @@ async def payment_review_filter_options(
     summary="List pending payment review queue items",
 )
 async def list_payment_reviews(
+    response: Response,
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     status: str | None = Query(None, description="Filter by review status"),
@@ -48,18 +49,28 @@ async def list_payment_reviews(
     confidence: str | None = Query(
         None, description="Confidence band: high, medium, or low"
     ),
+    sort_by: str | None = Query(
+        None,
+        description="Allowlisted sort column: created_at, confidence, status, review_reason",
+    ),
+    sort_order: str | None = Query(
+        "desc", description="Sort direction: asc or desc (default desc)"
+    ),
     current_user: TokenPayload = Depends(_finance_roles),
     review_service: PaymentReviewService = Depends(get_payment_review_service),
 ):
     """Lists payment reviews with optional server-side filters."""
-    reviews = await review_service.list_all_reviews(
+    reviews, total = await review_service.list_all_reviews(
         limit=limit,
         offset=offset,
         status=status,
         reason=reason,
         search=search,
         confidence=confidence,
+        sort_by=sort_by,
+        sort_order=sort_order,
     )
+    response.headers["X-Total-Count"] = str(total)
     return [PaymentReviewResponse.model_validate(r) for r in reviews]
 
 

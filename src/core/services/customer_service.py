@@ -36,11 +36,20 @@ class CustomerService:
         limit: int = 100,
         offset: int = 0,
         customer_code: str | None = None,
-    ) -> list[Customer]:
+        search: str | None = None,
+        sort_by: str | None = None,
+        sort_order: str | None = None,
+    ) -> tuple[list[Customer], int]:
         if customer_code:
             customer = await self.customer_repository.get_by_code(customer_code)
-            return [customer] if customer else []
-        return await self.customer_repository.list_all(limit=limit, offset=offset)
+            return ([customer], 1) if customer else ([], 0)
+        return await self.customer_repository.list_all(
+            search=search,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            limit=limit,
+            offset=offset,
+        )
 
     async def get_customer_details(self, customer_id: UUID) -> CustomerDetailResponse:
         customer = await self.customer_repository.get_by_id(customer_id)
@@ -49,7 +58,7 @@ class CustomerService:
                 f"Customer with ID {customer_id} not found."
             )
 
-        invoices = await self.invoice_repository.list_invoices(
+        invoices, _ = await self.invoice_repository.list_invoices(
             customer_id=customer_id, limit=1000
         )
         payments = await self.payment_repository.get_payments_by_customer_id(

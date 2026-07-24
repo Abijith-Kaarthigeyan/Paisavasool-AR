@@ -1,10 +1,19 @@
+from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.data.models.postgres.email_intake import EmailIntake
+from src.data.repositories.list_query import apply_allowlisted_sort, count_filtered
 from src.data.repositories.session_mixin import SessionMixin
+
+EMAIL_INTAKE_SORT_COLUMNS = {
+    "created_at": EmailIntake.created_at,
+    "customer_email": EmailIntake.customer_email,
+    "classification": EmailIntake.classification,
+    "confidence": EmailIntake.confidence,
+}
 
 
 class EmailIntakeRepository(SessionMixin):
@@ -104,23 +113,74 @@ class EmailIntakeRepository(SessionMixin):
         await self.db.refresh(intake)
         return intake
 
+    def _apply_manual_review_filters(
+        self,
+        query,
+        *,
+        search: str | None = None,
+        classification: str | None = None,
+        created_at_from: datetime | None = None,
+        created_at_to: datetime | None = None,
+    ):
+        if search and search.strip():
+            term = f"%{search.strip()}%"
+            query = query.where(
+                or_(
+                    EmailIntake.customer_email.ilike(term),
+                    EmailIntake.email_subject.ilike(term),
+                )
+            )
+        if classification:
+            query = query.where(EmailIntake.classification == classification)
+        if created_at_from:
+            query = query.where(EmailIntake.created_at >= created_at_from)
+        if created_at_to:
+            query = query.where(EmailIntake.created_at <= created_at_to)
+        return query
+
     async def list_manual_review(
-        self, limit: int = 100, offset: int = 0
-    ) -> list[EmailIntake]:
+        self,
+        *,
+        search: str | None = None,
+        classification: str | None = None,
+        created_at_from: datetime | None = None,
+        created_at_to: datetime | None = None,
+        sort_by: str | None = None,
+        sort_order: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list[EmailIntake], int]:
         """Lists email intake records that require manual human review.
 
         Args:
+            search: Filters by customer email or email subject.
+            classification: Filters by classification result.
+            created_at_from: Created-at range start.
+            created_at_to: Created-at range end.
+            sort_by: Allowlisted sort column.
+            sort_order: Sort direction (asc/desc, default desc).
             limit: Page limit.
             offset: Offset cursor.
 
         Returns:
-            A list of EmailIntake records.
+            A tuple of (EmailIntake records, total matching count).
         """
-        result = await self.db.execute(
-            select(EmailIntake)
-            .where(EmailIntake.routing_status == "MANUAL_REVIEW")
-            .order_by(EmailIntake.created_at.desc())
-            .limit(limit)
-            .offset(offset)
+        query = select(EmailIntake).where(EmailIntake.routing_status == "MANUAL_REVIEW")
+        query = self._apply_manual_review_filters(
+            query,
+            search=search,
+            classification=classification,
+            created_at_from=created_at_from,
+            created_at_to=created_at_to,
         )
-        return list(result.scalars().all())
+        total = await count_filtered(self.db, query)
+        query = apply_allowlisted_sort(
+            query,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            columns=EMAIL_INTAKE_SORT_COLUMNS,
+            default=EmailIntake.created_at,
+        )
+        query = query.limit(limit).offset(offset)
+        result = await self.db.execute(query)
+        return list(result.scalars().all()), total

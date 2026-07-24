@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from uuid import UUID
 
 from sqlalchemy import and_, or_, select, update
@@ -9,6 +9,18 @@ from src.core.services.invoice_status_resolver import InvoiceStatusResolver
 from src.data.models.postgres.customer import Customer
 from src.data.models.postgres.invoice import Invoice
 from src.data.models.postgres.invoice_item import InvoiceItem
+from src.data.repositories.list_query import apply_allowlisted_sort, count_filtered
+
+INVOICE_SORT_COLUMNS = {
+    "invoice_number": Invoice.invoice_number,
+    "invoice_date": Invoice.invoice_date,
+    "due_date": Invoice.due_date,
+    "total_amount": Invoice.total_amount,
+    "outstanding_amount": Invoice.outstanding_amount,
+    "status": Invoice.status,
+    "created_at": Invoice.created_at,
+    "current_version": Invoice.current_version,
+}
 
 
 class InvoiceRepository:
@@ -112,20 +124,22 @@ class InvoiceRepository:
         await self.db.flush()
         return item
 
-    async def list_invoices(
+    def _apply_list_filters(
         self,
+        query,
         *,
         customer_id: UUID | None = None,
         status: str | None = None,
         search: str | None = None,
-        limit: int = 100,
-        offset: int = 0,
-    ) -> list[Invoice]:
-        query = (
-            select(Invoice)
-            .options(joinedload(Invoice.customer))
-            .where(Invoice.is_deleted.is_(False))
-        )
+        invoice_date_from: date | None = None,
+        invoice_date_to: date | None = None,
+        due_date_from: date | None = None,
+        due_date_to: date | None = None,
+        total_amount_min: float | None = None,
+        total_amount_max: float | None = None,
+        outstanding_amount_min: float | None = None,
+        outstanding_amount_max: float | None = None,
+    ):
         if customer_id:
             query = query.where(Invoice.customer_id == customer_id)
         if status:
@@ -159,9 +173,73 @@ class InvoiceRepository:
                     Customer.customer_name.ilike(term),
                 )
             )
-        query = query.order_by(Invoice.created_at.desc()).limit(limit).offset(offset)
+        if invoice_date_from:
+            query = query.where(Invoice.invoice_date >= invoice_date_from)
+        if invoice_date_to:
+            query = query.where(Invoice.invoice_date <= invoice_date_to)
+        if due_date_from:
+            query = query.where(Invoice.due_date >= due_date_from)
+        if due_date_to:
+            query = query.where(Invoice.due_date <= due_date_to)
+        if total_amount_min is not None:
+            query = query.where(Invoice.total_amount >= total_amount_min)
+        if total_amount_max is not None:
+            query = query.where(Invoice.total_amount <= total_amount_max)
+        if outstanding_amount_min is not None:
+            query = query.where(Invoice.outstanding_amount >= outstanding_amount_min)
+        if outstanding_amount_max is not None:
+            query = query.where(Invoice.outstanding_amount <= outstanding_amount_max)
+        return query
+
+    async def list_invoices(
+        self,
+        *,
+        customer_id: UUID | None = None,
+        status: str | None = None,
+        search: str | None = None,
+        invoice_date_from: date | None = None,
+        invoice_date_to: date | None = None,
+        due_date_from: date | None = None,
+        due_date_to: date | None = None,
+        total_amount_min: float | None = None,
+        total_amount_max: float | None = None,
+        outstanding_amount_min: float | None = None,
+        outstanding_amount_max: float | None = None,
+        sort_by: str | None = None,
+        sort_order: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list[Invoice], int]:
+        query = (
+            select(Invoice)
+            .options(joinedload(Invoice.customer))
+            .where(Invoice.is_deleted.is_(False))
+        )
+        query = self._apply_list_filters(
+            query,
+            customer_id=customer_id,
+            status=status,
+            search=search,
+            invoice_date_from=invoice_date_from,
+            invoice_date_to=invoice_date_to,
+            due_date_from=due_date_from,
+            due_date_to=due_date_to,
+            total_amount_min=total_amount_min,
+            total_amount_max=total_amount_max,
+            outstanding_amount_min=outstanding_amount_min,
+            outstanding_amount_max=outstanding_amount_max,
+        )
+        total = await count_filtered(self.db, query)
+        query = apply_allowlisted_sort(
+            query,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            columns=INVOICE_SORT_COLUMNS,
+            default=Invoice.created_at,
+        )
+        query = query.limit(limit).offset(offset)
         result = await self.db.execute(query)
-        return list(result.scalars().unique().all())
+        return list(result.scalars().unique().all()), total
 
     async def list_by_po_id(self, po_id: UUID) -> list[Invoice]:
         result = await self.db.execute(

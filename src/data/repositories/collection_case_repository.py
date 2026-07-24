@@ -1,14 +1,26 @@
+from datetime import date
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
 from src.data.models.postgres.collection_case import CollectionCase
+from src.data.models.postgres.customer import Customer
 from src.data.models.postgres.invoice import Invoice
 from src.data.models.postgres.payment_promise import PaymentPromise
+from src.data.repositories.list_query import apply_allowlisted_sort, count_filtered
 from src.data.repositories.session_mixin import SessionMixin
+
+COLLECTION_CASE_SORT_COLUMNS = {
+    "created_at": CollectionCase.created_at,
+    "opened_at": CollectionCase.opened_at,
+    "outstanding_amount_snapshot": CollectionCase.outstanding_amount_snapshot,
+    "priority": CollectionCase.priority,
+    "aging_bucket": CollectionCase.aging_bucket,
+    "status": CollectionCase.status,
+}
 
 
 class CollectionCaseRepository(SessionMixin):
@@ -96,11 +108,101 @@ class CollectionCaseRepository(SessionMixin):
         await self.db.refresh(collection_case)
         return collection_case
 
+    def _apply_list_filters(
+        self,
+        query,
+        *,
+        status: str | None = None,
+        priority: str | None = None,
+        aging_bucket: str | None = None,
+        customer_id: UUID | None = None,
+        assigned_to: UUID | None = None,
+        search: str | None = None,
+        outstanding_amount_min: float | None = None,
+        outstanding_amount_max: float | None = None,
+        opened_at_from: date | None = None,
+        opened_at_to: date | None = None,
+        created_at_from: date | None = None,
+        created_at_to: date | None = None,
+    ):
+        """Apply shared optional filters used by all collection case list methods."""
+        if status:
+            query = query.where(CollectionCase.status == status)
+        if priority:
+            query = query.where(CollectionCase.priority == priority)
+        if aging_bucket:
+            query = query.where(CollectionCase.aging_bucket == aging_bucket)
+        if customer_id:
+            query = query.where(CollectionCase.customer_id == customer_id)
+        if assigned_to:
+            query = query.where(CollectionCase.assigned_to == assigned_to)
+        if search and search.strip():
+            term = f"%{search.strip()}%"
+            query = (
+                query.outerjoin(Customer, Customer.id == CollectionCase.customer_id)
+                .outerjoin(Invoice, Invoice.id == CollectionCase.invoice_id)
+                .where(
+                    or_(
+                        Customer.customer_name.ilike(term),
+                        Invoice.invoice_number.ilike(term),
+                    )
+                )
+            )
+        if outstanding_amount_min is not None:
+            query = query.where(
+                CollectionCase.outstanding_amount_snapshot >= outstanding_amount_min
+            )
+        if outstanding_amount_max is not None:
+            query = query.where(
+                CollectionCase.outstanding_amount_snapshot <= outstanding_amount_max
+            )
+        if opened_at_from:
+            query = query.where(CollectionCase.opened_at >= opened_at_from)
+        if opened_at_to:
+            query = query.where(CollectionCase.opened_at <= opened_at_to)
+        if created_at_from:
+            query = query.where(CollectionCase.created_at >= created_at_from)
+        if created_at_to:
+            query = query.where(CollectionCase.created_at <= created_at_to)
+        return query
+
+    async def _run_list_query(
+        self, query, *, sort_by: str | None, sort_order: str | None, limit: int, offset: int
+    ) -> tuple[list[CollectionCase], int]:
+        total = await count_filtered(self.db, query)
+        query = apply_allowlisted_sort(
+            query,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            columns=COLLECTION_CASE_SORT_COLUMNS,
+            default=CollectionCase.created_at,
+        )
+        query = query.limit(limit).offset(offset)
+        result = await self.db.execute(query)
+        return list(result.scalars().unique().all()), total
+
     async def list_all_active(
-        self, limit: int = 100, offset: int = 0
-    ) -> list[CollectionCase]:
+        self,
+        *,
+        status: str | None = None,
+        priority: str | None = None,
+        aging_bucket: str | None = None,
+        customer_id: UUID | None = None,
+        assigned_to: UUID | None = None,
+        search: str | None = None,
+        outstanding_amount_min: float | None = None,
+        outstanding_amount_max: float | None = None,
+        opened_at_from: date | None = None,
+        opened_at_to: date | None = None,
+        created_at_from: date | None = None,
+        created_at_to: date | None = None,
+        sort_by: str | None = None,
+        sort_order: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list[CollectionCase], int]:
         """List all active collection cases (status != CLOSED)."""
-        result = await self.db.execute(
+        query = (
             select(CollectionCase)
             .options(
                 joinedload(CollectionCase.invoice),
@@ -110,15 +212,48 @@ class CollectionCaseRepository(SessionMixin):
             .where(
                 CollectionCase.status != "CLOSED", CollectionCase.is_deleted.is_(False)
             )
-            .order_by(CollectionCase.created_at.desc())
-            .limit(limit)
-            .offset(offset)
         )
-        return list(result.scalars().all())
+        query = self._apply_list_filters(
+            query,
+            status=status,
+            priority=priority,
+            aging_bucket=aging_bucket,
+            customer_id=customer_id,
+            assigned_to=assigned_to,
+            search=search,
+            outstanding_amount_min=outstanding_amount_min,
+            outstanding_amount_max=outstanding_amount_max,
+            opened_at_from=opened_at_from,
+            opened_at_to=opened_at_to,
+            created_at_from=created_at_from,
+            created_at_to=created_at_to,
+        )
+        return await self._run_list_query(
+            query, sort_by=sort_by, sort_order=sort_order, limit=limit, offset=offset
+        )
 
-    async def list_all(self, limit: int = 100, offset: int = 0) -> list[CollectionCase]:
+    async def list_all(
+        self,
+        *,
+        status: str | None = None,
+        priority: str | None = None,
+        aging_bucket: str | None = None,
+        customer_id: UUID | None = None,
+        assigned_to: UUID | None = None,
+        search: str | None = None,
+        outstanding_amount_min: float | None = None,
+        outstanding_amount_max: float | None = None,
+        opened_at_from: date | None = None,
+        opened_at_to: date | None = None,
+        created_at_from: date | None = None,
+        created_at_to: date | None = None,
+        sort_by: str | None = None,
+        sort_order: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list[CollectionCase], int]:
         """List all collection cases (including closed)."""
-        result = await self.db.execute(
+        query = (
             select(CollectionCase)
             .options(
                 joinedload(CollectionCase.invoice),
@@ -126,17 +261,48 @@ class CollectionCaseRepository(SessionMixin):
                 joinedload(CollectionCase.assigned_associate),
             )
             .where(CollectionCase.is_deleted.is_(False))
-            .order_by(CollectionCase.created_at.desc())
-            .limit(limit)
-            .offset(offset)
         )
-        return list(result.scalars().all())
+        query = self._apply_list_filters(
+            query,
+            status=status,
+            priority=priority,
+            aging_bucket=aging_bucket,
+            customer_id=customer_id,
+            assigned_to=assigned_to,
+            search=search,
+            outstanding_amount_min=outstanding_amount_min,
+            outstanding_amount_max=outstanding_amount_max,
+            opened_at_from=opened_at_from,
+            opened_at_to=opened_at_to,
+            created_at_from=created_at_from,
+            created_at_to=created_at_to,
+        )
+        return await self._run_list_query(
+            query, sort_by=sort_by, sort_order=sort_order, limit=limit, offset=offset
+        )
 
     async def list_by_assigned_associate(
-        self, associate_id: UUID, limit: int = 100, offset: int = 0
-    ) -> list[CollectionCase]:
+        self,
+        associate_id: UUID,
+        *,
+        status: str | None = None,
+        priority: str | None = None,
+        aging_bucket: str | None = None,
+        customer_id: UUID | None = None,
+        search: str | None = None,
+        outstanding_amount_min: float | None = None,
+        outstanding_amount_max: float | None = None,
+        opened_at_from: date | None = None,
+        opened_at_to: date | None = None,
+        created_at_from: date | None = None,
+        created_at_to: date | None = None,
+        sort_by: str | None = None,
+        sort_order: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list[CollectionCase], int]:
         """List active collection cases assigned to a specific associate."""
-        result = await self.db.execute(
+        query = (
             select(CollectionCase)
             .options(
                 joinedload(CollectionCase.invoice),
@@ -147,11 +313,24 @@ class CollectionCaseRepository(SessionMixin):
                 CollectionCase.status != "CLOSED",
                 CollectionCase.is_deleted.is_(False),
             )
-            .order_by(CollectionCase.created_at.desc())
-            .limit(limit)
-            .offset(offset)
         )
-        return list(result.scalars().all())
+        query = self._apply_list_filters(
+            query,
+            status=status,
+            priority=priority,
+            aging_bucket=aging_bucket,
+            customer_id=customer_id,
+            search=search,
+            outstanding_amount_min=outstanding_amount_min,
+            outstanding_amount_max=outstanding_amount_max,
+            opened_at_from=opened_at_from,
+            opened_at_to=opened_at_to,
+            created_at_from=created_at_from,
+            created_at_to=created_at_to,
+        )
+        return await self._run_list_query(
+            query, sort_by=sort_by, sort_order=sort_order, limit=limit, offset=offset
+        )
 
     async def count_active_cases_for_associate(self, associate_id: UUID) -> int:
         """Count active collection cases assigned to a specific associate."""
@@ -190,10 +369,26 @@ class CollectionCaseRepository(SessionMixin):
         return list(result.scalars().all())
 
     async def list_escalated(
-        self, limit: int = 100, offset: int = 0
-    ) -> list[CollectionCase]:
+        self,
+        *,
+        priority: str | None = None,
+        aging_bucket: str | None = None,
+        customer_id: UUID | None = None,
+        assigned_to: UUID | None = None,
+        search: str | None = None,
+        outstanding_amount_min: float | None = None,
+        outstanding_amount_max: float | None = None,
+        opened_at_from: date | None = None,
+        opened_at_to: date | None = None,
+        created_at_from: date | None = None,
+        created_at_to: date | None = None,
+        sort_by: str | None = None,
+        sort_order: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list[CollectionCase], int]:
         """List all escalated collection cases."""
-        result = await self.db.execute(
+        query = (
             select(CollectionCase)
             .options(
                 joinedload(CollectionCase.invoice),
@@ -204,17 +399,46 @@ class CollectionCaseRepository(SessionMixin):
                 CollectionCase.status == "ESCALATED",
                 CollectionCase.is_deleted.is_(False),
             )
-            .order_by(CollectionCase.created_at.desc())
-            .limit(limit)
-            .offset(offset)
         )
-        return list(result.scalars().all())
+        query = self._apply_list_filters(
+            query,
+            priority=priority,
+            aging_bucket=aging_bucket,
+            customer_id=customer_id,
+            assigned_to=assigned_to,
+            search=search,
+            outstanding_amount_min=outstanding_amount_min,
+            outstanding_amount_max=outstanding_amount_max,
+            opened_at_from=opened_at_from,
+            opened_at_to=opened_at_to,
+            created_at_from=created_at_from,
+            created_at_to=created_at_to,
+        )
+        return await self._run_list_query(
+            query, sort_by=sort_by, sort_order=sort_order, limit=limit, offset=offset
+        )
 
     async def list_broken_promises(
-        self, limit: int = 100, offset: int = 0
-    ) -> list[CollectionCase]:
+        self,
+        *,
+        priority: str | None = None,
+        aging_bucket: str | None = None,
+        customer_id: UUID | None = None,
+        assigned_to: UUID | None = None,
+        search: str | None = None,
+        outstanding_amount_min: float | None = None,
+        outstanding_amount_max: float | None = None,
+        opened_at_from: date | None = None,
+        opened_at_to: date | None = None,
+        created_at_from: date | None = None,
+        created_at_to: date | None = None,
+        sort_by: str | None = None,
+        sort_order: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list[CollectionCase], int]:
         """List collection cases that have an active broken promise."""
-        result = await self.db.execute(
+        query = (
             select(CollectionCase)
             .options(
                 joinedload(CollectionCase.invoice),
@@ -231,11 +455,24 @@ class CollectionCaseRepository(SessionMixin):
                 CollectionCase.is_deleted.is_(False),
             )
             .distinct()
-            .order_by(CollectionCase.created_at.desc())
-            .limit(limit)
-            .offset(offset)
         )
-        return list(result.scalars().all())
+        query = self._apply_list_filters(
+            query,
+            priority=priority,
+            aging_bucket=aging_bucket,
+            customer_id=customer_id,
+            assigned_to=assigned_to,
+            search=search,
+            outstanding_amount_min=outstanding_amount_min,
+            outstanding_amount_max=outstanding_amount_max,
+            opened_at_from=opened_at_from,
+            opened_at_to=opened_at_to,
+            created_at_from=created_at_from,
+            created_at_to=created_at_to,
+        )
+        return await self._run_list_query(
+            query, sort_by=sort_by, sort_order=sort_order, limit=limit, offset=offset
+        )
 
     async def list_open_or_in_progress(self) -> list[CollectionCase]:
         """Lists collection cases in OPEN or IN_PROGRESS status."""

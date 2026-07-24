@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, Response
 
 from src.api.rest.collections_dependencies import (
     get_collection_activity_service,
@@ -37,59 +37,171 @@ from src.schemas.collections import (
 router = APIRouter(prefix="/collections", tags=["Collections"])
 
 
+class CollectionCaseListParams:
+    """Shared optional filter/sort/pagination params for collection case list endpoints."""
+
+    def __init__(
+        self,
+        status: str | None = Query(None, description="Filter by case status"),
+        priority: str | None = Query(None, description="Filter by priority"),
+        aging_bucket: str | None = Query(None, description="Filter by aging bucket"),
+        customer_id: UUID | None = Query(None, description="Filter by customer ID"),
+        assigned_to: UUID | None = Query(
+            None, description="Filter by assigned associate ID"
+        ),
+        search: str | None = Query(
+            None, description="Search by customer name or invoice number"
+        ),
+        outstanding_amount_min: float | None = Query(
+            None, description="Minimum outstanding amount"
+        ),
+        outstanding_amount_max: float | None = Query(
+            None, description="Maximum outstanding amount"
+        ),
+        opened_at_from: date | None = Query(
+            None, description="Opened-at date range start"
+        ),
+        opened_at_to: date | None = Query(None, description="Opened-at date range end"),
+        created_at_from: date | None = Query(
+            None, description="Created-at date range start"
+        ),
+        created_at_to: date | None = Query(
+            None, description="Created-at date range end"
+        ),
+        sort_by: str | None = Query(
+            None,
+            description=(
+                "Allowlisted sort column: created_at, opened_at, "
+                "outstanding_amount_snapshot, priority, aging_bucket, status"
+            ),
+        ),
+        sort_order: str | None = Query(
+            "desc", description="Sort direction: asc or desc (default desc)"
+        ),
+        limit: int = Query(100, ge=1, le=1000, description="Limit of results returned"),
+        offset: int = Query(0, ge=0, description="Offset for pagination"),
+    ):
+        self.status = status
+        self.priority = priority
+        self.aging_bucket = aging_bucket
+        self.customer_id = customer_id
+        self.assigned_to = assigned_to
+        self.search = search
+        self.outstanding_amount_min = outstanding_amount_min
+        self.outstanding_amount_max = outstanding_amount_max
+        self.opened_at_from = opened_at_from
+        self.opened_at_to = opened_at_to
+        self.created_at_from = created_at_from
+        self.created_at_to = created_at_to
+        self.sort_by = sort_by
+        self.sort_order = sort_order
+        self.limit = limit
+        self.offset = offset
+
+    def as_kwargs(self) -> dict:
+        return {
+            "status": self.status,
+            "priority": self.priority,
+            "aging_bucket": self.aging_bucket,
+            "customer_id": self.customer_id,
+            "assigned_to": self.assigned_to,
+            "search": self.search,
+            "outstanding_amount_min": self.outstanding_amount_min,
+            "outstanding_amount_max": self.outstanding_amount_max,
+            "opened_at_from": self.opened_at_from,
+            "opened_at_to": self.opened_at_to,
+            "created_at_from": self.created_at_from,
+            "created_at_to": self.created_at_to,
+            "sort_by": self.sort_by,
+            "sort_order": self.sort_order,
+            "limit": self.limit,
+            "offset": self.offset,
+        }
+
+
 @router.get("", response_model=list[CollectionCaseResponse])
 async def get_collections(
+    response: Response,
+    params: CollectionCaseListParams = Depends(),
     current_user: TokenPayload = Depends(
         require_roles([RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE])
     ),
     case_service: CollectionCaseService = Depends(get_collection_case_service),
 ):
     """List collection cases according to role permissions."""
-    return await case_service.list_cases_for_user(current_user.role, current_user.sub)
+    cases, total = await case_service.list_cases_for_user(
+        current_user.role, current_user.sub, **params.as_kwargs()
+    )
+    response.headers["X-Total-Count"] = str(total)
+    return cases
 
 
 @router.get("/open", response_model=list[CollectionCaseResponse])
 async def get_open_collections(
+    response: Response,
+    params: CollectionCaseListParams = Depends(),
     current_user: TokenPayload = Depends(
         require_roles([RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE])
     ),
     case_service: CollectionCaseService = Depends(get_collection_case_service),
 ):
     """List active collection cases."""
-    return await case_service.list_open_cases_for_user(
-        current_user.role, current_user.sub
+    cases, total = await case_service.list_open_cases_for_user(
+        current_user.role, current_user.sub, **params.as_kwargs()
     )
+    response.headers["X-Total-Count"] = str(total)
+    return cases
 
 
 @router.get("/escalated", response_model=list[CollectionCaseResponse])
 async def get_escalated_collections(
+    response: Response,
+    params: CollectionCaseListParams = Depends(),
     current_user: TokenPayload = Depends(require_roles([RoleName.FINANCE_MANAGER])),
     case_service: CollectionCaseService = Depends(get_collection_case_service),
 ):
     """List escalated cases (Managers only)."""
-    return await case_service.list_escalated_cases()
+    kwargs = params.as_kwargs()
+    kwargs.pop("status", None)
+    cases, total = await case_service.list_escalated_cases(**kwargs)
+    response.headers["X-Total-Count"] = str(total)
+    return cases
 
 
 @router.get("/assigned/me", response_model=list[CollectionCaseResponse])
 async def get_my_collections(
+    response: Response,
+    params: CollectionCaseListParams = Depends(),
     current_user: TokenPayload = Depends(
         require_roles([RoleName.FINANCE_ASSOCIATE, RoleName.FINANCE_MANAGER])
     ),
     case_service: CollectionCaseService = Depends(get_collection_case_service),
 ):
     """List cases assigned to the authenticated user."""
-    return await case_service.list_assigned_cases(current_user.sub)
+    kwargs = params.as_kwargs()
+    kwargs.pop("assigned_to", None)
+    cases, total = await case_service.list_assigned_cases(
+        current_user.sub, **kwargs
+    )
+    response.headers["X-Total-Count"] = str(total)
+    return cases
 
 
 @router.get("/broken-promises", response_model=list[CollectionCaseResponse])
 async def get_broken_promises(
+    response: Response,
+    params: CollectionCaseListParams = Depends(),
     current_user: TokenPayload = Depends(
         require_roles([RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCIATE])
     ),
     case_service: CollectionCaseService = Depends(get_collection_case_service),
 ):
     """List cases with broken promises."""
-    return await case_service.list_broken_promises()
+    kwargs = params.as_kwargs()
+    kwargs.pop("status", None)
+    cases, total = await case_service.list_broken_promises(**kwargs)
+    response.headers["X-Total-Count"] = str(total)
+    return cases
 
 
 @router.get("/aging-summary", response_model=AgingSummaryResponse)

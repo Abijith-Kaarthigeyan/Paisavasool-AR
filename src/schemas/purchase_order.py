@@ -64,6 +64,7 @@ class PurchaseOrderResponse(BaseModel):
 
 class PurchaseOrderListResponse(BaseModel):
     purchase_orders: list[PurchaseOrderResponse]
+    total: int = 0
 
 
 class PurchaseOrderSummary(BaseModel):

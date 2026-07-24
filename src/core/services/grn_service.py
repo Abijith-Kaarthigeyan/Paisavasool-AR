@@ -35,12 +35,20 @@ class GrnService:
         *,
         status: str | None = None,
         search: str | None = None,
+        grn_date_from=None,
+        grn_date_to=None,
+        sort_by: str | None = None,
+        sort_order: str | None = None,
         limit: int = 100,
         offset: int = 0,
-    ) -> list[GoodsReceiptNote]:
+    ) -> tuple[list[GoodsReceiptNote], int]:
         return await self.grn_repository.list_grns(
             status=status,
             search=search,
+            grn_date_from=grn_date_from,
+            grn_date_to=grn_date_to,
+            sort_by=sort_by,
+            sort_order=sort_order,
             limit=limit,
             offset=offset,
         )

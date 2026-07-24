@@ -141,3 +141,4 @@ class InvoiceVersionDetailResponse(BaseModel):
 
 class InvoiceListResponse(BaseModel):
     invoices: list[InvoiceResponse]
+    total: int = 0
