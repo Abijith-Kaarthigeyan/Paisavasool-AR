@@ -34,3 +34,32 @@ class AuditService:
             user_id=user_id,
             metadata=metadata,
         )
+
+    async def log_event(
+        self,
+        *,
+        action: str,
+        entity_type: str,
+        entity_id: UUID,
+        user_id: UUID,
+        metadata: dict | None = None,
+    ) -> AuditLog:
+        """Logs an audit event in the database and structured logger.
+
+        Args:
+            action: The action name.
+            entity_type: The target entity type.
+            entity_id: The ID of the target entity.
+            user_id: The ID of the user performing the action.
+            metadata: Additional metadata as a dictionary.
+
+        Returns:
+            The created AuditLog entity.
+        """
+        return await self.log_action(
+            action=action,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            user_id=user_id,
+            metadata=metadata,
+        )

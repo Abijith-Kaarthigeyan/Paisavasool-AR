@@ -16,6 +16,9 @@ class InvoiceUploadBatch(Base):
     processed_files: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     success_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     failed_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    pending_review_count: Mapped[int] = mapped_column(
+        Integer, default=0, nullable=False
+    )
     status: Mapped[str] = mapped_column(String(50), default="UPLOADED", nullable=False)
     uploaded_by: Mapped[UUID] = mapped_column(nullable=False)
     uploaded_at: Mapped[datetime] = mapped_column(

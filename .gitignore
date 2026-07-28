@@ -28,3 +28,7 @@ htmlcov/
 
 # OS
 .DS_Store
+
+# Google OAuth Secrets / Tokens
+client_secret*.json
+token.json

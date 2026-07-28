@@ -1,9 +1,6 @@
-import io
+from src.core.extractors.document_extractor import DocumentExtractor
 
-import pdfplumber
-
-from src.core.exceptions.business_exceptions import ExtractionFailedException
-from src.observability.logging.logger import logger
+_document_extractor = DocumentExtractor()
 
 
 class PDFExtractionService:
@@ -20,20 +17,4 @@ class PDFExtractionService:
         Raises:
             ExtractionFailedException: If the PDF is malformed or text cannot be extracted.
         """
-        try:
-            with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-                text_pages = []
-                for idx, page in enumerate(pdf.pages):
-                    page_text = page.extract_text()
-                    if page_text:
-                        text_pages.append(page_text)
-
-                raw_text = "\n".join(text_pages).strip()
-                if not raw_text:
-                    logger.warning("PDF extraction returned empty text.")
-                return raw_text
-        except Exception as e:
-            logger.error("Failed to parse PDF: %s", str(e))
-            raise ExtractionFailedException(
-                f"Failed to extract text from PDF: {str(e)}"
-            )
+        return _document_extractor.extract(pdf_bytes)

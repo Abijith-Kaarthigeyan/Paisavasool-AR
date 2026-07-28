@@ -1,6 +1,7 @@
 import httpx
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from jose import jwt as jose_jwt
 
 from src.config.settings import settings
 from src.observability.logging.logger import logger
@@ -27,6 +28,26 @@ async def auth_middleware(request: Request, call_next):
             status_code=401,
             content={"success": False, "error": {"message": "Missing access token"}},
         )
+
+    # 1. Try local verification of system JWT signed with shared SECRET_KEY
+    is_system_verified = False
+    try:
+        payload = jose_jwt.decode(
+            token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
+        )
+        if payload.get("service") is True and payload.get("sub") == "dispute-service":
+            request.state.user = {
+                "sub": "00000000-0000-0000-0000-000000000101",
+                "email": "system@dispute-service.internal",
+                "role": "ADMIN",
+                "is_active": True,
+            }
+            is_system_verified = True
+    except Exception as e:
+        logger.debug("Local verification failed or skipped: %s", str(e))
+
+    if is_system_verified:
+        return await call_next(request)
 
     # Validate token and retrieve user profile via Auth Service REST API
     try:

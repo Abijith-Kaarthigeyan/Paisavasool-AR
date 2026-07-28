@@ -1,9 +1,11 @@
 import io
+import json
 import zipfile
 from datetime import UTC, datetime
 from uuid import UUID
 
 from src.control.agents.invoice_extraction_agent import InvoiceUploadState, agent_graph
+from src.core.exceptions.business_exceptions import BatchNotFoundException
 from src.core.services.audit_service import AuditService
 from src.data.clients.postgres_client import AsyncSessionLocal
 from src.data.repositories.audit_repository import AuditRepository
@@ -13,8 +15,9 @@ from src.observability.logging.logger import logger
 
 
 class BatchService:
-    def __init__(self, batch_repository: BatchRepository):
+    def __init__(self, batch_repository: BatchRepository, audit_service: AuditService):
         self.batch_repository = batch_repository
+        self.audit_service = audit_service
 
     async def create_upload_batch(
         self,
@@ -44,17 +47,14 @@ class BatchService:
             )
 
         # Log audit log
-        db = self.batch_repository.db
-        audit_repo = AuditRepository(db)
-        audit_service = AuditService(audit_repo)
-        await audit_service.log_action(
+        await self.audit_service.log_action(
             action="BATCH_CREATED",
             entity_type="InvoiceUploadBatch",
             entity_id=batch.id,
             user_id=uploaded_by,
             metadata={"file_name": file_name, "total_files": total_files},
         )
-        await db.commit()
+        await self.batch_repository.commit()
         return batch.id
 
     async def process_batch_async(
@@ -135,7 +135,6 @@ class BatchService:
                     async with AsyncSessionLocal() as fail_session:
                         fail_batch_repo = BatchRepository(fail_session)
                         fail_review_repo = ReviewRepository(fail_session)
-                        fail_audit_repo = AuditRepository(fail_session)
 
                         # Update batch counter
                         b = await fail_batch_repo.get_by_id(batch_id)
@@ -145,8 +144,14 @@ class BatchService:
                             await fail_batch_repo.update_batch(b)
 
                         # Update file status
+                        error_payload = {
+                            "reason": str(e),
+                            "raw_text": "",
+                        }
                         await fail_batch_repo.update_batch_file_status(
-                            file_id=file_id, status="FAILED", error_message=str(e)
+                            file_id=file_id,
+                            status="FAILED",
+                            error_message=json.dumps(error_payload),
                         )
 
                         # Create review item
@@ -157,8 +162,8 @@ class BatchService:
                         )
 
                         # Create audit
-                        audit_service = AuditService(fail_audit_repo)
-                        await audit_service.log_action(
+                        fail_audit_service = AuditService(AuditRepository(fail_session))
+                        await fail_audit_service.log_action(
                             action="REVIEW_CREATED",
                             entity_type="ReviewQueue",
                             entity_id=review_item.id,
@@ -173,8 +178,7 @@ class BatchService:
         # Update batch status to COMPLETED / PARTIAL_SUCCESS / FAILED
         async with AsyncSessionLocal() as session:
             batch_repo = BatchRepository(session)
-            audit_repo = AuditRepository(session)
-            audit_service = AuditService(audit_repo)
+            audit_service = AuditService(AuditRepository(session))
 
             batch = await batch_repo.get_by_id(batch_id)
             if batch:
@@ -197,6 +201,7 @@ class BatchService:
                         "status": batch.status,
                         "success_count": batch.success_count,
                         "failed_count": batch.failed_count,
+                        "pending_review_count": batch.pending_review_count,
                     },
                 )
                 await session.commit()
@@ -219,4 +224,14 @@ class BatchService:
             return files
         except Exception as e:
             logger.error("Failed to unpack ZIP archive: %s", str(e))
-            raise ValueError(f"Invalid ZIP archive: {str(e)}")
+            raise ValueError(f"Invalid ZIP archive: {str(e)}") from e
+
+    async def get_batch_by_id(self, batch_id: UUID):
+        batch = await self.batch_repository.get_by_id(batch_id)
+        if not batch:
+            raise BatchNotFoundException(f"Batch with ID {batch_id} not found.")
+        return batch
+
+    async def get_batch_invoices(self, batch_id: UUID):
+        await self.get_batch_by_id(batch_id)
+        return await self.batch_repository.get_batch_invoices(batch_id)

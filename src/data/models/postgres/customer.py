@@ -40,3 +40,4 @@ class Customer(Base):
         "CustomerAlias", back_populates="customer", cascade="all, delete-orphan"
     )
     invoices = relationship("Invoice", back_populates="customer")
+    purchase_orders = relationship("PurchaseOrder", back_populates="customer")

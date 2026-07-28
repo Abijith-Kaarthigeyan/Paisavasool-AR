@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
 from pydantic import BaseModel, EmailStr
@@ -29,3 +29,51 @@ class CustomerAliasResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class CustomerInvoiceResponse(BaseModel):
+    id: UUID
+    invoice_number: str
+    invoice_date: date
+    due_date: date
+    currency: str
+    total_amount: float
+    outstanding_amount: float
+    status: str
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class CustomerPaymentResponse(BaseModel):
+    id: UUID
+    payment_upload_id: UUID
+    payment_reference: str | None = None
+    payment_amount: float
+    payment_date: date
+    currency: str
+    status: str
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class CustomerCreditResponse(BaseModel):
+    id: UUID
+    payment_id: UUID
+    credit_amount: float
+    status: str
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class CustomerDetailResponse(BaseModel):
+    customer: CustomerResponse
+    aliases: list[str]
+    invoices: list[CustomerInvoiceResponse]
+    payments: list[CustomerPaymentResponse]
+    credits: list[CustomerCreditResponse]

@@ -2,22 +2,26 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from src.data.models.postgres.invoice import Invoice
 from src.data.models.postgres.invoice_extraction_result import InvoiceExtractionResult
 from src.data.models.postgres.invoice_upload_batch import InvoiceUploadBatch
 from src.data.models.postgres.invoice_upload_file import InvoiceUploadFile
+from src.data.repositories.session_mixin import SessionMixin
 
 
-class BatchRepository:
+class BatchRepository(SessionMixin):
     def __init__(self, db: AsyncSession):
         self.db = db
 
     async def get_by_id(self, batch_id: UUID) -> InvoiceUploadBatch | None:
         result = await self.db.execute(
-            select(InvoiceUploadBatch).where(InvoiceUploadBatch.id == batch_id)
+            select(InvoiceUploadBatch)
+            .options(joinedload(InvoiceUploadBatch.files))
+            .where(InvoiceUploadBatch.id == batch_id)
         )
-        return result.scalar_one_or_none()
+        return result.unique().scalar_one_or_none()
 
     async def create_batch(
         self,
@@ -79,9 +83,9 @@ class BatchRepository:
 
     async def get_batch_invoices(self, batch_id: UUID) -> list[Invoice]:
         result = await self.db.execute(
-            select(Invoice).where(
-                Invoice.batch_id == batch_id, Invoice.is_deleted == False
-            )
+            select(Invoice)
+            .options(joinedload(Invoice.customer))
+            .where(Invoice.batch_id == batch_id, Invoice.is_deleted.is_(False))
         )
         return list(result.scalars().all())
 

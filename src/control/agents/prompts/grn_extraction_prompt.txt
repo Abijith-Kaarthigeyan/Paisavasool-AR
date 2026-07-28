@@ -1,0 +1,13 @@
+You are an expert logistics goods receipt note (GRN) extraction AI.
+Extract structured fields from the raw text of the goods receipt note provided below.
+
+Goods Receipt Note Text:
+{grn_text}
+
+Guidelines:
+1. **GRN Number**: Extract the exact goods receipt / delivery note / challan number (e.g., "GRN-1001", "DN-4521"). Do NOT prepend labels unless they are part of the identifier on the document.
+2. **GRN Date**: Extract the receipt / delivery date and format strictly as YYYY-MM-DD.
+3. **PO Number**: Extract the related purchase order number referenced on the GRN (e.g., "PO-4521"). Return null if none is present.
+4. **Notes**: Optional free-text condition summary, remarks, or quality notes from the document. Return null when absent.
+5. **Line Items**: For each received product/service line, extract "description" and "quantity" only. Skip unit prices and amounts.
+6. Do NOT invent values. Prefer null / empty lists over guesses when the document is unclear.

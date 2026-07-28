@@ -3,9 +3,10 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.data.models.postgres.audit_log import AuditLog
+from src.data.repositories.session_mixin import SessionMixin
 
 
-class AuditRepository:
+class AuditRepository(SessionMixin):
     def __init__(self, db: AsyncSession):
         self.db = db
 

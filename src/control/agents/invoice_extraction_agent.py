@@ -1,32 +1,50 @@
-import time
+import contextlib
+import pathlib
 from typing import Any, Literal
 from uuid import UUID
 
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableConfig
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_openai import ChatOpenAI
 from langgraph.graph import END, StateGraph
 from pydantic import BaseModel
 
 from src.config.settings import settings
 from src.core.exceptions.business_exceptions import (
-    DuplicateInvoiceException,
     ValidationException,
 )
+from src.core.llm.groq_keys import iter_groq_api_keys
 from src.core.services.audit_service import AuditService
+from src.core.services.collection_activity_service import CollectionActivityService
+from src.core.services.collection_case_service import CollectionCaseService
 from src.core.services.customer_resolution_service import CustomerResolutionService
 from src.core.services.duplicate_detection_service import DuplicateDetectionService
+from src.core.services.gmail_send_service import GmailSendService
 from src.core.services.invoice_creation_service import InvoiceCreationService
 from src.core.services.invoice_item_service import InvoiceItemService
 from src.core.services.normalization_service import NormalizationService
 from src.core.services.pdf_extraction_service import PDFExtractionService
+from src.core.services.po_link_service import PoLinkService
+from src.core.services.reminder_service import ReminderService
 from src.core.services.review_service import ReviewService
 from src.core.services.validation_service import ValidationService
+from src.data.repositories.aging_snapshot_repository import AgingSnapshotRepository
 from src.data.repositories.audit_repository import AuditRepository
 from src.data.repositories.batch_repository import BatchRepository
+from src.data.repositories.collection_activity_repository import (
+    CollectionActivityRepository,
+)
+from src.data.repositories.collection_case_repository import CollectionCaseRepository
 from src.data.repositories.customer_repository import CustomerRepository
 from src.data.repositories.invoice_repository import InvoiceRepository
+from src.data.repositories.purchase_order_repository import PurchaseOrderRepository
+from src.data.repositories.reminder_history_repository import ReminderHistoryRepository
+from src.data.repositories.reminder_template_repository import (
+    ReminderTemplateRepository,
+)
 from src.data.repositories.review_repository import ReviewRepository
+from src.data.repositories.user_repository import UserRepository
 from src.observability.logging.logger import logger
 from src.schemas.invoice import ExtractedInvoiceSchema
 
@@ -43,66 +61,203 @@ class InvoiceUploadState(BaseModel):
     invoice_id: UUID | None = None
     validation_passed: bool = False
     duplicate_found: bool = False
+    existing_invoice_id: UUID | None = None
+    review_item_id: UUID | None = None
     review_required: bool = False
     review_reason: str | None = None
     batch_status: str = "PROCESSING"
 
 
-# Extraction Agent Prompts
-EXTRACTION_PROMPT = """You are an expert financial invoice extraction AI.
-Extract the structured fields from the raw text of the invoice provided below.
+PROMPTS_DIR = pathlib.Path(__file__).parent / "prompts"
 
-Invoice Text:
-{invoice_text}
 
-Provide output matching the structured schema exactly.
-If detailed invoice items are not listed in the invoice, leave the invoice_items list empty and make sure to capture the subtotal_amount.
-"""
+def load_prompt(filename: str) -> str:
+    """Loads a prompt template from the prompts subdirectory."""
+    with open(PROMPTS_DIR / filename, encoding="utf-8") as f:
+        return f.read()
+
+
+EXTRACTION_PROMPT = load_prompt("invoice_extraction_prompt.txt")
 
 
 def get_fallback_extraction(text: str) -> dict[str, Any]:
     """Fallback parser to mock or regex-parse invoice fields if LLM is unavailable or offline."""
     logger.info("Running regex/fallback invoice parser")
-    # Simple regex parsing for demo or testing purposes
-    inv_num_match = re_find(r"(?i)Invoice\s*(?:No|Number)?:?\s*([^\n\r]+)", text)
-    cust_match = re_find(r"(?i)Customer:?\s*\n?([^\n\r]+)", text)
-    inv_date_match = re_find(r"(?i)Invoice\s*Date:?\s*\n?([^\n\r]+)", text)
-    due_date_match = re_find(r"(?i)Due\s*Date:?\s*\n?([^\n\r]+)", text)
-    currency_match = re_find(r"(?i)Currency:?\s*([A-Z]{3})", text) or "INR"
+    import re
 
-    # Try parsing amounts
-    total_match = re_find(r"(?i)Total:?\s*([0-9.,]+)", text)
-    tax_match = re_find(r"(?i)Tax:?\s*([0-9.,]+)", text)
+    # 1. Invoice Number Extraction (only alphanumeric and dash/slash characters, staying on the same line)
+    inv_num_match = re_find(
+        r"(?i)Invoice[^\S\r\n]*(?:No|Number|#)?:?[^\S\r\n]*([a-zA-Z0-9-/]+)", text
+    )
 
-    total = parse_float(total_match) or 0.0
-    tax = parse_float(tax_match) or 0.0
-    subtotal = total - tax
+    # 2. Customer Name Extraction (staying on the same line)
+    cust_match = None
+    cust_candidate = re_find(
+        r"(?i)(?:company|customer|client)[^\S\r\n]+name[^\S\r\n]*:[^\S\r\n]*([^\n\r]+)",
+        text,
+    ) or re_find(
+        r"(?i)(?:billed|bill)[^\S\r\n]+to[^\S\r\n]*:[^\S\r\n]*([^\n\r]+)", text
+    )
+    if cust_candidate:
+        cust_match = cust_candidate
+    else:
+        cust_lbl_candidate = re_find(
+            r"(?i)Customer[^\S\r\n]*:[^\S\r\n]*([^\n\r]+)", text
+        )
+        if cust_lbl_candidate and "detail" not in cust_lbl_candidate.lower():
+            cust_match = cust_lbl_candidate
 
+    # 3. Dates Extraction (staying on the same line)
+    inv_date_match = (
+        re_find(
+            r"(?i)(?:invoice|issue|bill|billing)[^\S\r\n]+date[^\S\r\n]*:[^\S\r\n]*([a-zA-Z0-9/ -]+)",
+            text,
+        )
+        or re_find(
+            r"(?i)date[^\S\r\n]+of[^\S\r\n]+issue[^\S\r\n]*:[^\S\r\n]*([a-zA-Z0-9/ -]+)",
+            text,
+        )
+        or re_find(r"(?i)date[^\S\r\n]*:[^\S\r\n]*([a-zA-Z0-9/ -]+)", text)
+    )
+    due_date_match = re_find(
+        r"(?i)due[^\S\r\n]+date[^\S\r\n]*:[^\S\r\n]*([a-zA-Z0-9/ -]+)", text
+    ) or re_find(
+        r"(?i)payment[^\S\r\n]+due[^\S\r\n]*:[^\S\r\n]*([a-zA-Z0-9/ -]+)", text
+    )
+
+    # 4. Currency Extraction
+    currency_match = "INR"
+    if re_find(r"(?i)Currency:?\s*([A-Z]{3})", text):
+        currency_match = re_find(r"(?i)Currency:?\s*([A-Z]{3})", text)
+    elif "USD" in text or "$" in text:
+        currency_match = "USD"
+    elif "EUR" in text or "€" in text:
+        currency_match = "EUR"
+    elif "GBP" in text or "£" in text:
+        currency_match = "GBP"
+    elif "GST" in text or "GSTIN" in text or "Rupees" in text:
+        currency_match = "INR"
+
+    # 5. Metadata/Contact Info Extraction
+    email_match = re_find(
+        r"(?i)Email:?\s*([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})", text
+    )
+    phone_match = re_find(r"(?i)Phone:?\s*([+0-9\s-]+)", text)
+    address_match = re_find(r"(?i)Address:?\s*\n?([^\n\r]+)", text)
+
+    # Helper function for parsing financial amounts from lines
+    def parse_amount_by_keyword(
+        keyword_pattern: str, text_content: str
+    ) -> float | None:
+        lines_list = text_content.splitlines()
+        for line in lines_list:
+            if re.search(keyword_pattern, line, re.IGNORECASE):
+                # Extract number patterns (allowing commas and dots)
+                matches = re.findall(r"[\d,]+\.?\d*", line)
+                if matches:
+                    cleaned_matches = []
+                    for m in matches:
+                        # Skip if it is immediately followed by a percent sign (e.g. 18%)
+                        idx = line.find(m)
+                        if (
+                            idx != -1
+                            and idx + len(m) < len(line)
+                            and line[idx + len(m)] == "%"
+                        ):
+                            continue
+
+                        clean_val = m.replace(",", "")
+                        with contextlib.suppress(ValueError):
+                            cleaned_matches.append(float(clean_val))
+                    if cleaned_matches:
+                        return cleaned_matches[-1]
+        return None
+
+    # Parse amounts
+    total = parse_amount_by_keyword(
+        r"(?i)\b(?:total|grand\s+total|amount\s+due)\b", text
+    )
+    tax = parse_amount_by_keyword(r"(?i)\b(?:tax|gst|vat)\b", text)
+    subtotal = parse_amount_by_keyword(
+        r"(?i)\b(?:subtotal|sub\s+total|net\s+amount)\b", text
+    )
+
+    total = total if total is not None else 0.0
+    tax = tax if tax is not None else 0.0
+    subtotal = subtotal if subtotal is not None else (total - tax)
+
+    # Enforce mathematical integrity on fallback values
+    if total == 0.0 and subtotal > 0.0:
+        total = subtotal + tax
+    elif subtotal == 0.0 and total > 0.0:
+        subtotal = total - tax
+
+    # 6. Line Items Extraction
     items = []
-    # If standard text format, extract items
-    # Product A      50000
-    # Product B      30000
-    items_block = re_find_all(r"([A-Za-z0-9\s]+)\s+(\d+)\s*\n", text)
-    for name, amt_str in items_block:
-        name_clean = name.strip()
-        if name_clean.lower() not in {
-            "tax",
-            "total",
+    lines = text.splitlines()
+    for line in lines:
+        line_clean = line.strip()
+        if not line_clean:
+            continue
+
+        lower_line = line_clean.lower()
+        skip_keywords = {
+            "phone",
+            "email",
+            "address",
+            "gstin",
+            "invoice number",
+            "issue date",
+            "due date",
             "subtotal",
-            "invoice",
-            "customer",
+            "tax",
+            "total amount",
+            "tax invoice",
+            "customer details",
+            "company name",
+            "product quantity amount",
+            "description quantity",
+            "unit price",
+            "serial",
+            "s.no",
             "date",
-            "due",
-        }:
-            amt = parse_float(amt_str) or 0.0
-            items.append(
-                {
-                    "description": name_clean,
-                    "quantity": 1,
-                    "unit_price": amt,
-                    "amount": amt,
-                }
-            )
+            "tel:",
+            "fax:",
+            "website",
+            "authorized signatory",
+            "page",
+        }
+        if any(k in lower_line for k in skip_keywords):
+            continue
+
+        # Try matching: [Description] [Quantity] [Unit Price] [Amount]
+        # Allowing optional currency/symbol prefix
+        item_match = re.match(
+            r"^(.*?)\s+([\d,]+\.?\d*)\s+[a-zA-Z\$\u20A8\u20B9]*\s*([\d,]+\.?\d*)\s+[a-zA-Z\$\u20A8\u20B9]*\s*([\d,]+\.?\d*)$",
+            line_clean,
+        )
+        if item_match:
+            desc = item_match.group(1).strip()
+            qty_str = item_match.group(2).replace(",", "")
+            price_str = item_match.group(3).replace(",", "")
+            amt_str = item_match.group(4).replace(",", "")
+
+            try:
+                qty = float(qty_str)
+                price = float(price_str)
+                amt = float(amt_str)
+
+                if desc and qty > 0 and price > 0 and amt > 0:
+                    items.append(
+                        {
+                            "description": desc,
+                            "quantity": qty,
+                            "unit_price": price,
+                            "amount": amt,
+                        }
+                    )
+            except ValueError:
+                continue
 
     return {
         "invoice_number": inv_num_match or "INV-UNKNOWN",
@@ -113,6 +268,9 @@ def get_fallback_extraction(text: str) -> dict[str, Any]:
         "subtotal_amount": subtotal,
         "tax_amount": tax,
         "total_amount": total,
+        "customer_email": email_match,
+        "customer_phone": phone_match,
+        "customer_address": address_match,
         "invoice_items": items,
     }
 
@@ -166,36 +324,104 @@ async def ai_extraction_node(
     if state.review_required:
         return {}
 
-    start_time = time.time()
-    api_key = settings.GEMINI_API_KEY
+    openrouter_key = settings.OPENROUTER_API_KEY
+    direct_gemini_key = settings.GEMINI_API_KEY
 
-    # Check if key is mock or unset
-    if not api_key or api_key.startswith("mock-") or api_key == "":
-        # Run fallback logic
-        extracted = get_fallback_extraction(state.raw_text)
-        return {"extracted_invoice": extracted}
+    # 1. Try OpenRouter if configured
+    if (
+        openrouter_key
+        and not openrouter_key.startswith("mock-")
+        and openrouter_key.strip() != ""
+    ):
+        models_to_try = [
+            "google/gemini-2.5-flash",
+            "deepseek/deepseek-chat",
+            "qwen/qwen-2.5-72b-instruct",
+        ]
 
-    try:
-        llm = ChatGoogleGenerativeAI(
-            google_api_key=api_key, model=settings.GEMINI_MODEL_NAME, temperature=0.0
-        )
-        # Use structured output parsing
-        structured_llm = llm.with_structured_output(ExtractedInvoiceSchema)
-        prompt = ChatPromptTemplate.from_template(EXTRACTION_PROMPT)
-        chain = prompt | structured_llm
+        for model in models_to_try:
+            try:
+                logger.info(
+                    "Attempting invoice extraction with OpenRouter model: %s", model
+                )
+                llm = ChatOpenAI(
+                    openai_api_base="https://openrouter.ai/api/v1",
+                    openai_api_key=openrouter_key.strip(),
+                    model=model,
+                    max_tokens=1000,
+                    temperature=0.0,
+                )
+                structured_llm = llm.with_structured_output(ExtractedInvoiceSchema)
+                prompt = ChatPromptTemplate.from_template(EXTRACTION_PROMPT)
+                chain = prompt | structured_llm
 
-        result = await chain.ainvoke({"invoice_text": state.raw_text})
-        # Convert Pydantic response to dictionary
-        extracted = result.model_dump()
-        return {"extracted_invoice": extracted}
-    except Exception as e:
-        logger.error("LLM extraction failed: %s", str(e))
-        # Fallback to regex before declaring failure
+                result = await chain.ainvoke({"invoice_text": state.raw_text})
+                extracted = result.model_dump()
+                logger.info("OpenRouter extraction succeeded with model: %s", model)
+                return {"extracted_invoice": extracted}
+            except Exception as e:
+                logger.warning(
+                    "OpenRouter extraction failed with model %s: %s", model, str(e)
+                )
+
+    # 2. Fallback to direct Gemini API if configured
+    if (
+        direct_gemini_key
+        and not direct_gemini_key.startswith("mock-")
+        and direct_gemini_key.strip() != ""
+    ):
         try:
-            extracted = get_fallback_extraction(state.raw_text)
+            logger.info(
+                "Attempting direct Gemini API fallback with model: %s",
+                settings.GEMINI_MODEL_NAME,
+            )
+            llm = ChatGoogleGenerativeAI(
+                google_api_key=direct_gemini_key.strip(),
+                model=settings.GEMINI_MODEL_NAME,
+                temperature=0.0,
+            )
+            structured_llm = llm.with_structured_output(ExtractedInvoiceSchema)
+            prompt = ChatPromptTemplate.from_template(EXTRACTION_PROMPT)
+            chain = prompt | structured_llm
+
+            result = await chain.ainvoke({"invoice_text": state.raw_text})
+            extracted = result.model_dump()
+            logger.info("Direct Gemini API fallback extraction succeeded.")
             return {"extracted_invoice": extracted}
-        except Exception:
-            return {"review_required": True, "review_reason": "EXTRACTION_FAILED"}
+        except Exception as e:
+            logger.error("Direct Gemini API fallback extraction failed: %s", str(e))
+
+    # 3. Fallback to Groq (primary key, then Groq API 2 key)
+    for groq_label, groq_key in iter_groq_api_keys():
+        try:
+            logger.info(
+                "Attempting %s fallback with model: %s",
+                groq_label,
+                settings.GROQ_MODEL_NAME,
+            )
+            llm = ChatOpenAI(
+                openai_api_base="https://api.groq.com/openai/v1",
+                openai_api_key=groq_key,
+                model=settings.GROQ_MODEL_NAME,
+                max_tokens=1000,
+                temperature=0.0,
+            )
+            structured_llm = llm.with_structured_output(
+                ExtractedInvoiceSchema, method="function_calling"
+            )
+            prompt = ChatPromptTemplate.from_template(EXTRACTION_PROMPT)
+            chain = prompt | structured_llm
+
+            result = await chain.ainvoke({"invoice_text": state.raw_text})
+            extracted = result.model_dump()
+            logger.info("%s fallback extraction succeeded.", groq_label)
+            return {"extracted_invoice": extracted}
+        except Exception as e:
+            logger.error("%s fallback extraction failed: %s", groq_label, str(e))
+
+    # 4. Everything failed or no keys configured
+    logger.error("No valid LLM configurations succeeded or keys are missing/mock.")
+    return {"review_required": True, "review_reason": "LLM_UNAVAILABLE"}
 
 
 async def normalization_node(
@@ -235,6 +461,10 @@ async def normalization_node(
         updated_extracted["due_date"] = try_parse_date_string(
             updated_extracted["due_date"]
         )
+
+    raw_po_number = updated_extracted.get("po_number")
+    norm_po_number = NormalizationService.normalize_po_number(raw_po_number)
+    updated_extracted["po_number"] = norm_po_number
 
     return {
         "normalized_invoice_number": norm_inv_num,
@@ -279,15 +509,15 @@ async def duplicate_detection_node(
     invoice_repo = InvoiceRepository(db)
     duplicate_detector = DuplicateDetectionService(invoice_repo)
 
-    try:
-        await duplicate_detector.check_duplicate(state.normalized_invoice_number)
-        return {"duplicate_found": False}
-    except DuplicateInvoiceException:
+    existing = await duplicate_detector.find_existing(state.normalized_invoice_number)
+    if existing:
         return {
             "duplicate_found": True,
+            "existing_invoice_id": existing.id,
             "review_required": True,
             "review_reason": "DUPLICATE_INVOICE",
         }
+    return {"duplicate_found": False}
 
 
 async def customer_resolution_node(
@@ -306,7 +536,15 @@ async def customer_resolution_node(
     audit_service = AuditService(audit_repo)
 
     raw_cust_name = state.extracted_invoice.get("customer_name", "UNKNOWN")
-    customer, created = await customer_service.resolve_customer(raw_cust_name)
+    email = state.extracted_invoice.get("customer_email")
+    phone = state.extracted_invoice.get("customer_phone")
+    billing_address = state.extracted_invoice.get("customer_address")
+    customer, created = await customer_service.resolve_customer(
+        raw_cust_name,
+        email=email,
+        phone=phone,
+        billing_address=billing_address,
+    )
 
     # Audit customer event inside this transaction
     if created:
@@ -336,19 +574,50 @@ async def customer_resolution_node(
     return {"customer_id": customer.id}
 
 
+def _build_invoice_creation_service(db) -> InvoiceCreationService:
+    """Wire invoice creation with immediate overdue collection-case bootstrap."""
+    audit_service = AuditService(AuditRepository(db))
+    activity_service = CollectionActivityService(CollectionActivityRepository(db))
+    case_repo = CollectionCaseRepository(db)
+    reminder_service = ReminderService(
+        case_repo=case_repo,
+        template_repo=ReminderTemplateRepository(db),
+        history_repo=ReminderHistoryRepository(db),
+        activity_service=activity_service,
+        audit_service=audit_service,
+        gmail_send_service=GmailSendService(),
+    )
+    case_service = CollectionCaseService(
+        case_repo=case_repo,
+        user_repo=UserRepository(db),
+        activity_service=activity_service,
+        reminder_service=reminder_service,
+        audit_service=audit_service,
+    )
+    return InvoiceCreationService(
+        invoice_repository=InvoiceRepository(db),
+        collection_case_service=case_service,
+        aging_snapshot_repository=AgingSnapshotRepository(db),
+        po_link_service=PoLinkService(PurchaseOrderRepository(db)),
+    )
+
+
 async def invoice_creation_node(
     state: InvoiceUploadState, config: RunnableConfig
 ) -> dict[str, Any]:
-    """Creates the Invoice database record in PENDING state."""
+    """Creates the Invoice database record in PENDING state.
+
+    Also writes today's aging snapshot and creates a collection case immediately
+    when the invoice is already overdue. Scheduler jobs continue unchanged.
+    """
     if state.review_required or not state.customer_id or not state.extracted_invoice:
         return {}
 
     db = config["configurable"]["db"]
     user_id = config["configurable"]["user_id"]
-    invoice_repo = InvoiceRepository(db)
     audit_repo = AuditRepository(db)
 
-    invoice_service = InvoiceCreationService(invoice_repo)
+    invoice_service = _build_invoice_creation_service(db)
     audit_service = AuditService(audit_repo)
 
     ext = state.extracted_invoice
@@ -368,6 +637,7 @@ async def invoice_creation_node(
         tax_amount=ext["tax_amount"],
         total_amount=ext["total_amount"],
         batch_id=state.batch_id,
+        po_number=ext.get("po_number"),
     )
 
     await audit_service.log_action(
@@ -409,16 +679,25 @@ async def review_queue_node(
 
     db = config["configurable"]["db"]
     user_id = config["configurable"]["user_id"]
+    file_id = config["configurable"]["file_id"]
     review_repo = ReviewRepository(db)
     audit_repo = AuditRepository(db)
 
     review_service = ReviewService(review_repo)
     audit_service = AuditService(audit_repo)
 
+    invoice_id = state.invoice_id
+    proposed_json = None
+    if state.review_reason == "DUPLICATE_INVOICE":
+        invoice_id = state.existing_invoice_id
+        proposed_json = state.extracted_invoice
+
     review_item = await review_service.create_review_item(
         batch_id=state.batch_id,
-        invoice_id=state.invoice_id,  # Nullable
+        invoice_id=invoice_id,
         review_reason=state.review_reason or "VALIDATION_FAILED",
+        batch_file_id=file_id,
+        proposed_invoice_json=proposed_json,
     )
 
     await audit_service.log_action(
@@ -428,7 +707,7 @@ async def review_queue_node(
         user_id=user_id,
         metadata={"review_reason": review_item.review_reason},
     )
-    return {}
+    return {"review_item_id": review_item.id}
 
 
 async def audit_node(
@@ -452,10 +731,37 @@ async def batch_update_node(
 
     batch.processed_files += 1
 
-    if state.review_required:
-        batch.failed_count += 1
+    import json
+
+    if (
+        state.review_required
+        and state.review_reason == "DUPLICATE_INVOICE"
+        and state.existing_invoice_id
+    ):
+        batch.pending_review_count += 1
+        error_payload = {
+            "reason": "DUPLICATE_INVOICE",
+            "review_item_id": str(state.review_item_id)
+            if state.review_item_id
+            else None,
+            "existing_invoice_id": str(state.existing_invoice_id),
+            "raw_text": state.raw_text or "",
+        }
         await batch_repo.update_batch_file_status(
-            file_id=file_id, status="FAILED", error_message=state.review_reason
+            file_id=file_id,
+            status="PENDING_REVIEW",
+            error_message=json.dumps(error_payload),
+        )
+    elif state.review_required:
+        batch.failed_count += 1
+        error_payload = {
+            "reason": state.review_reason or "VALIDATION_FAILED",
+            "raw_text": state.raw_text or "",
+        }
+        await batch_repo.update_batch_file_status(
+            file_id=file_id,
+            status="FAILED",
+            error_message=json.dumps(error_payload),
         )
     else:
         batch.success_count += 1
@@ -467,11 +773,18 @@ async def batch_update_node(
     extracted_json = state.extracted_invoice or {}
 
     # Calculate simple confidence if none (just as metadata)
-    confidence = 100.0 if not state.review_required else 0.0
+    if state.review_reason == "DUPLICATE_INVOICE":
+        confidence = 50.0
+    else:
+        confidence = 100.0 if not state.review_required else 0.0
+
+    invoice_id_for_result = state.invoice_id
+    if state.review_reason == "DUPLICATE_INVOICE":
+        invoice_id_for_result = state.existing_invoice_id
 
     await batch_repo.create_extraction_result(
         batch_id=state.batch_id,
-        invoice_id=state.invoice_id,  # Nullable
+        invoice_id=invoice_id_for_result,
         raw_text=raw_text,
         extracted_json=extracted_json,
         confidence=confidence,

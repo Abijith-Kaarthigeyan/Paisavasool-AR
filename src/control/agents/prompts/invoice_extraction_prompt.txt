@@ -1,0 +1,24 @@
+You are an expert financial invoice extraction AI.
+Extract structured fields from the raw text of the invoice provided below.
+
+Invoice Text:
+{invoice_text}
+
+Guidelines:
+1. **Invoice Number**: Extract the exact raw invoice number (e.g., "7821"). Do NOT prepend labels, "INV-", "INV-NUMBER", or any extra words.
+2. **Customer Name**: Correctly identify the buyer/customer (the entity being billed, e.g., "Infosys Limited"). Do NOT extract the invoice issuer/vendor/supplier (e.g., "TECHSUPPLY SOLUTIONS PRIVATE LIMITED") as the customer name. Do NOT extract section headers like "Details" or "Customer Details".
+3. **Dates**: Extract dates and format them strictly as YYYY-MM-DD (e.g., "10-Jun-2026" becomes "2026-06-10", "10-Jul-2026" becomes "2026-07-10").
+4. **Currency**: Extract standard 3-letter currency code (e.g., "INR", "USD"). If India-specific details like GST are present, default to "INR".
+5. **Amounts**: Cleanly extract numeric values as floats. Ignore currency symbols or common OCR/transcription noise (e.g., a leading "n" representing "₹", so "n92,000" becomes 92000.0, "n1,102,120" becomes 1102120.0).
+6. **PO / Purchase Order Number**: If the invoice references a purchase order (labels like "PO Number", "PO No.", "P.O.", "Purchase Order", "Buyer's Order No."), extract that value into `po_number`. Return null if no PO reference is present. Do NOT invent a PO number.
+7. **Line Items**: For each product/service in the table/list:
+   - Extract "description" (e.g., "Dell Latitude 7450 Laptop").
+   - Extract "quantity" (float, e.g., 8.0).
+   - Extract "unit_price" (float, e.g., 92000.0).
+   - Extract "amount" (float, e.g., 736000.0).
+   - Do NOT treat contact lines, emails, or phone numbers as line items.
+8. **Mathematical Integrity**: Verify that:
+   - Item amount = quantity * unit_price
+   - Sum of all item amounts = subtotal_amount
+   - subtotal_amount + tax_amount = total_amount
+   If they differ slightly, use the values that maintain this mathematical balance.
