@@ -63,9 +63,7 @@ class PurchaseOrderBatchRepository(SessionMixin):
 
     async def get_batch_file(self, file_id: UUID) -> PurchaseOrderUploadFile | None:
         result = await self.db.execute(
-            select(PurchaseOrderUploadFile).where(
-                PurchaseOrderUploadFile.id == file_id
-            )
+            select(PurchaseOrderUploadFile).where(PurchaseOrderUploadFile.id == file_id)
         )
         return result.scalar_one_or_none()
 

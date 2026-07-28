@@ -73,4 +73,4 @@ def safe_po_filename(file_name: str) -> str:
     """Sanitize an upload filename for use in a storage object path."""
     base = file_name.replace("\\", "/").split("/")[-1].strip()
     cleaned = "".join(c if c.isalnum() or c in "._-" else "_" for c in base)
-    return (cleaned[:200] if cleaned else "document.pdf")
+    return cleaned[:200] if cleaned else "document.pdf"

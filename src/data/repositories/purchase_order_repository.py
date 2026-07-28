@@ -205,7 +205,9 @@ class PurchaseOrderRepository:
         )
         return list(result.scalars().all())
 
-    async def update_status(self, purchase_order: PurchaseOrder, status: str) -> PurchaseOrder:
+    async def update_status(
+        self, purchase_order: PurchaseOrder, status: str
+    ) -> PurchaseOrder:
         purchase_order.status = status
         await self.db.flush()
         return purchase_order
@@ -233,9 +235,7 @@ class PurchaseOrderRepository:
         counts = {row[0]: int(row[1]) for row in result.all()}
         return {po_id: counts.get(po_id, 0) for po_id in po_ids}
 
-    async def count_linked_grns_by_po_ids(
-        self, po_ids: list[UUID]
-    ) -> dict[UUID, int]:
+    async def count_linked_grns_by_po_ids(self, po_ids: list[UUID]) -> dict[UUID, int]:
         from src.data.models.postgres.goods_receipt_note import GoodsReceiptNote
 
         if not po_ids:

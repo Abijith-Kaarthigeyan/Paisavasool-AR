@@ -18,7 +18,6 @@ from src.data.repositories.purchase_order_batch_repository import (
 )
 from src.observability.logging.logger import logger
 
-
 # Batches stuck in PROCESSING with unfinished files (e.g. after a crashed
 # review_queue FK failure) are finalized when status is polled.
 _STUCK_BATCH_GRACE_SECONDS = 120
@@ -81,7 +80,9 @@ class PoBatchService:
             batch_repo = PurchaseOrderBatchRepository(session)
             batch = await batch_repo.get_by_id(batch_id)
             if not batch:
-                logger.error("PO batch %s not found for background processing", batch_id)
+                logger.error(
+                    "PO batch %s not found for background processing", batch_id
+                )
                 return
             batch.status = "PROCESSING"
             await batch_repo.update_batch(batch)
@@ -104,9 +105,7 @@ class PoBatchService:
 
             source_file_path: str | None = None
             try:
-                relative_path = (
-                    f"{batch_id}/{file_id}_{safe_po_filename(fname)}"
-                )
+                relative_path = f"{batch_id}/{file_id}_{safe_po_filename(fname)}"
                 storage = get_po_document_storage()
                 storage.write_bytes(relative_path, pdf_bytes)
                 source_file_path = relative_path

@@ -323,9 +323,7 @@ async def test_confirm_routing_routes_grns(
 ) -> None:
     grn_batch_id = uuid4()
     mock_grn_batch_service.create_upload_batch = AsyncMock(return_value=grn_batch_id)
-    mock_classifier.classify = AsyncMock(
-        return_value=_classification("GRN", 55.0)
-    )
+    mock_classifier.classify = AsyncMock(return_value=_classification("GRN", 55.0))
 
     with patch(
         "src.core.services.document_upload_service.PDFExtractionService.extract_text",

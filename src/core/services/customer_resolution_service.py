@@ -94,7 +94,9 @@ class CustomerResolutionService:
             )
             await prefer_more_specific_name(customer)
             await update_blank_fields(customer)
-            existing_alias = await self.customer_repository.get_by_alias(normalized_name)
+            existing_alias = await self.customer_repository.get_by_alias(
+                normalized_name
+            )
             if not existing_alias:
                 await self.customer_repository.create_customer_alias(
                     customer_id=customer.id, alias_name=normalized_name

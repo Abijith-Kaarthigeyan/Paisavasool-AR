@@ -51,7 +51,9 @@ class PoUploadState(BaseModel):
 
 
 PROMPTS_DIR = pathlib.Path(__file__).parent / "prompts"
-EXTRACTION_PROMPT = (PROMPTS_DIR / "po_extraction_prompt.txt").read_text(encoding="utf-8")
+EXTRACTION_PROMPT = (PROMPTS_DIR / "po_extraction_prompt.txt").read_text(
+    encoding="utf-8"
+)
 
 
 async def pdf_extraction_node(
@@ -91,9 +93,7 @@ async def ai_extraction_node(
         ]
         for model in models_to_try:
             try:
-                logger.info(
-                    "Attempting PO extraction with OpenRouter model: %s", model
-                )
+                logger.info("Attempting PO extraction with OpenRouter model: %s", model)
                 llm = ChatOpenAI(
                     openai_api_base="https://openrouter.ai/api/v1",
                     openai_api_key=openrouter_key.strip(),
@@ -101,7 +101,9 @@ async def ai_extraction_node(
                     max_tokens=1000,
                     temperature=0.0,
                 )
-                structured_llm = llm.with_structured_output(ExtractedPurchaseOrderSchema)
+                structured_llm = llm.with_structured_output(
+                    ExtractedPurchaseOrderSchema
+                )
                 prompt = ChatPromptTemplate.from_template(EXTRACTION_PROMPT)
                 chain = prompt | structured_llm
                 result = await chain.ainvoke({"po_text": state.raw_text})
@@ -160,9 +162,9 @@ async def normalization_node(
         return {}
 
     updated = {**state.extracted_po}
-    updated["po_number"] = NormalizationService.normalize_po_number(
-        updated.get("po_number")
-    ) or ""
+    updated["po_number"] = (
+        NormalizationService.normalize_po_number(updated.get("po_number")) or ""
+    )
     updated["customer_name"] = NormalizationService.normalize_customer_name(
         updated.get("customer_name", "")
     )
@@ -190,7 +192,9 @@ async def normalization_node(
     }
 
 
-async def validation_node(state: PoUploadState, config: RunnableConfig) -> dict[str, Any]:
+async def validation_node(
+    state: PoUploadState, config: RunnableConfig
+) -> dict[str, Any]:
     if state.review_required or not state.extracted_po:
         return {}
 
@@ -256,11 +260,7 @@ async def customer_resolution_node(
 async def duplicate_detection_node(
     state: PoUploadState, config: RunnableConfig
 ) -> dict[str, Any]:
-    if (
-        state.review_required
-        or not state.customer_id
-        or not state.normalized_po_number
-    ):
+    if state.review_required or not state.customer_id or not state.normalized_po_number:
         return {}
 
     db = config["configurable"]["db"]

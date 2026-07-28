@@ -32,7 +32,9 @@ async def list_invoices(
     search: str | None = Query(
         None, description="Search by invoice number or customer name"
     ),
-    invoice_date_from: date | None = Query(None, description="Invoice date range start"),
+    invoice_date_from: date | None = Query(
+        None, description="Invoice date range start"
+    ),
     invoice_date_to: date | None = Query(None, description="Invoice date range end"),
     due_date_from: date | None = Query(None, description="Due date range start"),
     due_date_to: date | None = Query(None, description="Due date range end"),
@@ -94,12 +96,13 @@ def _invoice_list_response(invoice) -> InvoiceResponse:
     relationship during Pydantic validation triggers MissingGreenlet in async.
     """
     state = sa_inspect(invoice)
-    payload = {attr.key: getattr(invoice, attr.key) for attr in state.mapper.column_attrs}
-    payload["customer"] = (
-        None if "customer" in state.unloaded else invoice.customer
-    )
+    payload = {
+        attr.key: getattr(invoice, attr.key) for attr in state.mapper.column_attrs
+    }
+    payload["customer"] = None if "customer" in state.unloaded else invoice.customer
     payload["purchase_order"] = None
     return InvoiceResponse.model_validate(payload)
+
 
 @router.get("/{id}", response_model=InvoiceResponse)
 async def get_invoice(

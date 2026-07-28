@@ -82,9 +82,7 @@ class InvoiceService:
         payload = {
             attr.key: getattr(invoice, attr.key) for attr in state.mapper.column_attrs
         }
-        payload["customer"] = (
-            None if "customer" in state.unloaded else invoice.customer
-        )
+        payload["customer"] = None if "customer" in state.unloaded else invoice.customer
         payload["purchase_order"] = purchase_order
         return InvoiceResponse.model_validate(payload)
 

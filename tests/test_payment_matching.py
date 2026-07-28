@@ -881,7 +881,9 @@ async def test_workflow_rejects_duplicate_utr(db_session: AsyncSession):
 
 
 @pytest.mark.asyncio
-async def test_workflow_rejects_duplicate_utr_case_insensitive(db_session: AsyncSession):
+async def test_workflow_rejects_duplicate_utr_case_insensitive(
+    db_session: AsyncSession,
+):
     """UTR duplicate check is case- and whitespace-insensitive."""
     from unittest.mock import AsyncMock
 

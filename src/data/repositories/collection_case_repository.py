@@ -167,7 +167,13 @@ class CollectionCaseRepository(SessionMixin):
         return query
 
     async def _run_list_query(
-        self, query, *, sort_by: str | None, sort_order: str | None, limit: int, offset: int
+        self,
+        query,
+        *,
+        sort_by: str | None,
+        sort_order: str | None,
+        limit: int,
+        offset: int,
     ) -> tuple[list[CollectionCase], int]:
         total = await count_filtered(self.db, query)
         query = apply_allowlisted_sort(

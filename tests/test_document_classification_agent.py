@@ -172,11 +172,14 @@ async def test_document_classification_agent_groq_fallback(
 
     mock_chat_openai.side_effect = chat_openai_side_effect
 
-    with patch(
-        "src.core.services.document_classification_agent.settings"
-    ) as mock_settings, patch(
-        "src.core.services.document_classification_agent.iter_groq_api_keys",
-        return_value=[("Groq API", "groq-key")],
+    with (
+        patch(
+            "src.core.services.document_classification_agent.settings"
+        ) as mock_settings,
+        patch(
+            "src.core.services.document_classification_agent.iter_groq_api_keys",
+            return_value=[("Groq API", "groq-key")],
+        ),
     ):
         mock_settings.OPENROUTER_API_KEY = "sk-or-v1-testkey"
         mock_settings.GEMINI_API_KEY = "gemini-key"
@@ -216,11 +219,14 @@ async def test_document_classification_agent_all_engines_fail(
     mock_chat_openai.return_value = mock_llm
     mock_chat_gemini.return_value = mock_llm
 
-    with patch(
-        "src.core.services.document_classification_agent.settings"
-    ) as mock_settings, patch(
-        "src.core.services.document_classification_agent.iter_groq_api_keys",
-        return_value=[("Groq API", "groq-key")],
+    with (
+        patch(
+            "src.core.services.document_classification_agent.settings"
+        ) as mock_settings,
+        patch(
+            "src.core.services.document_classification_agent.iter_groq_api_keys",
+            return_value=[("Groq API", "groq-key")],
+        ),
     ):
         mock_settings.OPENROUTER_API_KEY = "sk-or-v1-testkey"
         mock_settings.GEMINI_API_KEY = "gemini-key"

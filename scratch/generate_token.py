@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from google_auth_oauthlib.flow import InstalledAppFlow
 
 # The required Gmail API scopes for reading, sending, and modifying emails.
@@ -9,11 +11,14 @@ SCOPES = [
 
 
 def main() -> None:
-    client_secrets_file = "d:\paisavasool mark3\ar-service\scratch\client_secret_766015602050-mhc04vm122qcua3ln39952bep61k3r4v.apps.googleusercontent.com.json"
+    client_secrets_file = (
+        Path(__file__).resolve().parent
+        / "client_secret_766015602050-mhc04vm122qcua3ln39952bep61k3r4v.apps.googleusercontent.com.json"
+    )
     print(f"Loading client secrets from: {client_secrets_file}")
 
     # Initialize the OAuth flow
-    flow = InstalledAppFlow.from_client_secrets_file(client_secrets_file, SCOPES)
+    flow = InstalledAppFlow.from_client_secrets_file(str(client_secrets_file), SCOPES)
 
     # Run the local server to authorization
     print("Opening browser for OAuth2 authorization... please grant permissions.")

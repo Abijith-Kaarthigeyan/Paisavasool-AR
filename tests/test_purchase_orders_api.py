@@ -41,6 +41,7 @@ MOCK_MANAGER = TokenPayload(
 @pytest.fixture
 async def db_session():
     async with TestSessionLocal() as session, session.begin():
+
         async def mock_commit():
             await session.flush()
 
@@ -90,6 +91,7 @@ def mock_jwt_auth():
 @pytest.fixture
 async def seed_po_api_data(db_session: AsyncSession):
     from datetime import datetime
+
     from sqlalchemy import select
 
     res_mgr = await db_session.execute(
@@ -264,10 +266,17 @@ async def test_list_purchase_orders_filters(seed_po_api_data):
     po_by_number = {po["po_number"]: po for po in body["purchase_orders"]}
     assert seed_po_api_data["po_open"].po_number in po_by_number
     assert seed_po_api_data["po_linked"].po_number in po_by_number
-    assert po_by_number[seed_po_api_data["po_open"].po_number]["linked_invoice_count"] == 0
-    assert po_by_number[seed_po_api_data["po_linked"].po_number]["linked_invoice_count"] == 1
+    assert (
+        po_by_number[seed_po_api_data["po_open"].po_number]["linked_invoice_count"] == 0
+    )
+    assert (
+        po_by_number[seed_po_api_data["po_linked"].po_number]["linked_invoice_count"]
+        == 1
+    )
     assert po_by_number[seed_po_api_data["po_open"].po_number]["linked_grn_count"] == 0
-    assert po_by_number[seed_po_api_data["po_linked"].po_number]["linked_grn_count"] == 0
+    assert (
+        po_by_number[seed_po_api_data["po_linked"].po_number]["linked_grn_count"] == 0
+    )
 
 
 @pytest.mark.asyncio
@@ -305,7 +314,9 @@ async def test_get_purchase_order_detail(seed_po_api_data):
     assert body["customer"]["customer_name"] == "PO API CLIENT A"
     assert body["has_source_pdf"] is False
     assert "source_file_path" not in body
-    assert body["requested_delivery_date"] == str(seed_po_api_data["po_open"].requested_delivery_date)
+    assert body["requested_delivery_date"] == str(
+        seed_po_api_data["po_open"].requested_delivery_date
+    )
 
 
 @pytest.mark.asyncio
@@ -343,7 +354,10 @@ async def test_get_source_pdf_streams_inline(
     assert detail.json()["has_source_pdf"] is True
     assert pdf_response.status_code == 200
     assert pdf_response.headers["content-type"].startswith("application/pdf")
-    assert 'inline; filename="source-po.pdf"' in pdf_response.headers["content-disposition"]
+    assert (
+        'inline; filename="source-po.pdf"'
+        in pdf_response.headers["content-disposition"]
+    )
     assert pdf_response.content == pdf_bytes
 
 
@@ -448,7 +462,9 @@ async def test_invoice_detail_includes_purchase_order_summary(seed_po_api_data):
     body = response.json()
     assert body["purchase_order"] is not None
     assert body["purchase_order"]["id"] == str(seed_po_api_data["po_linked"].id)
-    assert body["purchase_order"]["po_number"] == seed_po_api_data["po_linked"].po_number
+    assert (
+        body["purchase_order"]["po_number"] == seed_po_api_data["po_linked"].po_number
+    )
 
 
 @pytest.mark.asyncio

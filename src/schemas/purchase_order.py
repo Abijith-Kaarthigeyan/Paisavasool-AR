@@ -93,6 +93,10 @@ class LinkInvoiceResponse(BaseModel):
     po_status: PurchaseOrderStatus
 
 
-from src.schemas.invoice import InvoiceResponse
+def _rebuild_forward_refs() -> None:
+    from src.schemas.invoice import InvoiceResponse
 
-InvoiceResponse.model_rebuild()
+    InvoiceResponse.model_rebuild()
+
+
+_rebuild_forward_refs()

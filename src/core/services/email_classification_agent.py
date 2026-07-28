@@ -143,7 +143,9 @@ class EmailIntakeClassificationAgent:
                     logger.info("%s fallback classification succeeded.", groq_label)
                     return result
             except Exception as e:
-                logger.error("%s fallback classification failed: %s", groq_label, str(e))
+                logger.error(
+                    "%s fallback classification failed: %s", groq_label, str(e)
+                )
 
         # 4. All failed or no keys configured
         logger.error("No valid LLM configurations succeeded or keys are missing/mock.")

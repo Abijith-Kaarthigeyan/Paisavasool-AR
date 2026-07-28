@@ -180,9 +180,7 @@ async def get_my_collections(
     """List cases assigned to the authenticated user."""
     kwargs = params.as_kwargs()
     kwargs.pop("assigned_to", None)
-    cases, total = await case_service.list_assigned_cases(
-        current_user.sub, **kwargs
-    )
+    cases, total = await case_service.list_assigned_cases(current_user.sub, **kwargs)
     response.headers["X-Total-Count"] = str(total)
     return cases
 

@@ -10,8 +10,8 @@ from langgraph.graph import END, StateGraph
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.config.settings import settings
-from src.core.llm.groq_keys import iter_groq_api_keys
 from src.core.exceptions.business_exceptions import ValidationException
+from src.core.llm.groq_keys import iter_groq_api_keys
 from src.core.services.auto_approval_service import AutoApprovalService
 from src.core.services.candidate_search_service import CandidateSearchService
 from src.core.services.confidence_service import ConfidenceService
@@ -259,9 +259,7 @@ class PaymentMatchingWorkflow:
                     openai_api_key=groq_key,
                     model=settings.GROQ_MODEL_NAME,
                     temperature=0.0,
-                ).with_structured_output(
-                    ExtractionOutput, method="function_calling"
-                )
+                ).with_structured_output(ExtractionOutput, method="function_calling")
                 extraction = await llm.ainvoke(prompt)
                 logger.info("%s payment extraction succeeded.", groq_label)
                 return extraction

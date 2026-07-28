@@ -13,7 +13,9 @@ class GoodsReceiptNote(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     grn_number: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     grn_date: Mapped[date] = mapped_column(Date, nullable=False)
-    po_number: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    po_number: Mapped[str | None] = mapped_column(
+        String(100), nullable=True, index=True
+    )
     po_id: Mapped[UUID | None] = mapped_column(
         ForeignKey(f"{AR_SCHEMA}.purchase_orders.id"), nullable=True, index=True
     )

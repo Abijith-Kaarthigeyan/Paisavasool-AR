@@ -43,9 +43,7 @@ class GrnBatchRepository(SessionMixin):
         await self.db.flush()
         return batch
 
-    async def create_batch_file(
-        self, batch_id: UUID, file_name: str
-    ) -> GrnUploadFile:
+    async def create_batch_file(self, batch_id: UUID, file_name: str) -> GrnUploadFile:
         file = GrnUploadFile(
             batch_id=batch_id,
             file_name=file_name,

@@ -133,9 +133,7 @@ class CustomerRepository:
             }
             if not customer_tokens:
                 continue
-            if not (
-                query_tokens <= customer_tokens or customer_tokens <= query_tokens
-            ):
+            if not (query_tokens <= customer_tokens or customer_tokens <= query_tokens):
                 continue
             shared = query_tokens & customer_tokens
             if not any(len(token) >= 3 for token in shared):

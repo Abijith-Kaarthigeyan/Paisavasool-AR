@@ -66,7 +66,9 @@ def _build_heuristic_hints(file_name: str, raw_text: str) -> str:
         hints.append(f"Filename '{file_name}' contains 'invoice'.")
     if re.search(r"payment|utr|remittance|receipt", file_name, re.IGNORECASE):
         hints.append(f"Filename '{file_name}' suggests a payment document.")
-    if re.search(r"purchase[\s_-]?order|^po[-_\s]?\d|po\.pdf", file_name, re.IGNORECASE):
+    if re.search(
+        r"purchase[\s_-]?order|^po[-_\s]?\d|po\.pdf", file_name, re.IGNORECASE
+    ):
         hints.append(f"Filename '{file_name}' suggests a purchase order document.")
     if re.search(
         r"grn[-_\s]?\d|goods[\s_-]?receipt|delivery[\s_-]?note|challan",

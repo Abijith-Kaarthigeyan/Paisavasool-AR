@@ -229,8 +229,8 @@ class PoLinkService:
         if linked_count == 0:
             target_status = "OPEN"
         else:
-            linked_sum = (
-                await self.purchase_order_repository.sum_linked_invoice_totals(po_id)
+            linked_sum = await self.purchase_order_repository.sum_linked_invoice_totals(
+                po_id
             )
             po_total = float(purchase_order.total_amount)
             if linked_sum + 0.01 < po_total:

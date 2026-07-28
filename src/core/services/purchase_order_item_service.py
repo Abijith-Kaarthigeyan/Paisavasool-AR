@@ -21,7 +21,9 @@ class PurchaseOrderItemService:
             logger.info("No PO items to create for purchase order ID: %s", po_id)
             return created_items
 
-        logger.info("Creating %d items for purchase order ID: %s", len(items_data), po_id)
+        logger.info(
+            "Creating %d items for purchase order ID: %s", len(items_data), po_id
+        )
         for item in items_data:
             created_item = await self.purchase_order_repository.create_item(
                 po_id=po_id,

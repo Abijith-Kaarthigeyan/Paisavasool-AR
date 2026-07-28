@@ -24,9 +24,7 @@ _READ_ROLES = [RoleName.ADMIN, RoleName.FINANCE_MANAGER, RoleName.FINANCE_ASSOCI
 @router.get("", response_model=GoodsReceiptNoteListResponse)
 async def list_grns(
     status: str | None = Query(None, description="Filter by GRN status"),
-    search: str | None = Query(
-        None, description="Search by GRN number or PO number"
-    ),
+    search: str | None = Query(None, description="Search by GRN number or PO number"),
     grn_date_from: date | None = Query(None, description="GRN date range start"),
     grn_date_to: date | None = Query(None, description="GRN date range end"),
     sort_by: str | None = Query(
@@ -100,4 +98,3 @@ async def link_grn_to_purchase_order(
     """Manually links a GRN to a purchase order when auto-match failed."""
     result = await grn_link_service.manual_link_grn(grn_id=id, po_id=payload.po_id)
     return LinkGrnPoResponse(**result)
-
